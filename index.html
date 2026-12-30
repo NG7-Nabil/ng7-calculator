@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>NG7 CALCULATOR</title>
+<meta name="description" content="NG7 CALCULATOR — silver liquid-glass calculator and converter on pure black. Offline, on-device history.">
+<meta name="theme-color" content="#000000">
+<meta name="color-scheme" content="dark">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/svg+xml" href="icon.svg">
+<link rel="icon" type="image/png" href="favicon.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<!-- NG7 glass lens filter: feDisplacementMap refraction for the mode
+     droplet (Chromium renders url() in backdrop-filter; other engines
+     keep the blur/tint glass tier). Map generated at runtime in app.js
+     from the pill signed-distance field, once per size. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <filter id="ng7-drop-lens" x="0%" y="0%" width="100%" height="100%"
+      color-interpolation-filters="sRGB">
+      <feImage id="ng7-drop-map" result="map" preserveAspectRatio="none"/>
+      <feDisplacementMap id="ng7-drop-disp" in="SourceGraphic" in2="map"
+        scale="26" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+  </defs>
+</svg>
+
+<!-- Living NG7 star background: three pre-rendered layers drifting in
+     slow chained motion behind everything, so the liquid glass bends
+     the stars beneath it. Never above keys or text. -->
+<canvas class="starLayer" id="stars1" aria-hidden="true"></canvas>
+<canvas class="starLayer" id="stars2" aria-hidden="true"></canvas>
+<canvas class="starLayer" id="stars3" aria-hidden="true"></canvas>
+
+<div id="app">
+  <header id="topbar">
+    <nav id="modePill" class="glassPill" role="tablist" aria-label="mode">
+      <span id="droplet" aria-hidden="true"></span>
+      <button class="modeBtn on" data-mode="calc" type="button" role="tab" aria-selected="true">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8.5 7.5h7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="8.7" cy="12" r="1.15" fill="currentColor"/><circle cx="12" cy="12" r="1.15" fill="currentColor"/><circle cx="15.3" cy="12" r="1.15" fill="currentColor"/><circle cx="8.7" cy="15.8" r="1.15" fill="currentColor"/><circle cx="12" cy="15.8" r="1.15" fill="currentColor"/><circle cx="15.3" cy="15.8" r="1.15" fill="currentColor"/></svg>
+        <span data-i18n="calculator">حاسبة</span>
+      </button>
+      <button class="modeBtn" data-mode="conv" type="button" role="tab" aria-selected="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h13M13.5 4.5 17 8l-3.5 3.5M20 16H7M10.5 12.5 7 16l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span data-i18n="converter">محول</span>
+      </button>
+    </nav>
+    <button id="btnMenu" class="glassRound" type="button" aria-label="menu" aria-haspopup="menu">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5.2" r="1.9" fill="currentColor"/><circle cx="12" cy="12" r="1.9" fill="currentColor"/><circle cx="12" cy="18.8" r="1.9" fill="currentColor"/></svg>
+    </button>
+    <div id="menuPop" class="glassPanel" role="menu" hidden>
+      <button id="menuHistory" type="button" role="menuitem">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 12a7.5 7.5 0 1 1 2.2 5.3M4.5 12V6.8M4.5 12H9" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 8.5V12l2.6 1.6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
+        <span data-i18n="history">السجل</span>
+      </button>
+      <button id="menuSettings" type="button" role="menuitem">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17.5 7H20M4 12h3.5M12 12h8M4 17h11M19.5 17H20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="15" cy="7" r="2.3" fill="currentColor"/><circle cx="9.5" cy="12" r="2.3" fill="currentColor"/><circle cx="17" cy="17" r="2.3" fill="currentColor"/></svg>
+        <span data-i18n="settings">الإعدادات</span>
+      </button>
+    </div>
+  </header>
+
+  <main id="views">
+    <!-- ============ CALCULATOR ============ -->
+    <section id="view-calc" class="view active">
+      <div id="display">
+        <div id="exprScroll" dir="ltr"><div id="expr" aria-label="expression"></div></div>
+        <div id="preview" dir="ltr"></div>
+      </div>
+      <div id="sciWrap"><div id="sciPanel"></div></div>
+      <div id="keypad"></div>
+    </section>
+
+    <!-- ============ CONVERTER ============ -->
+    <section id="view-conv" class="view">
+      <div id="convGrid"></div>
+      <div id="convDetail" hidden>
+        <div id="convHead">
+          <button id="convBack" class="glassRound small" type="button" aria-label="back">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5.5 8 12l6.5 6.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <h2 id="convTitle"></h2>
+        </div>
+        <div id="convBody"></div>
+        <div id="convKeypad"></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- ============ SHEETS (history / settings) ============ -->
+<div id="sheetWrap" hidden>
+  <div id="sheetBack"></div>
+  <div id="sheet" class="glassPanel" role="dialog" aria-modal="true">
+    <div id="sheetGrab" aria-hidden="true"></div>
+    <div id="sheetHead">
+      <h2 id="sheetTitle"></h2>
+      <button id="sheetClose" class="glassRound small" type="button" aria-label="close">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <div id="sheetBody"></div>
+  </div>
+</div>
+
+<div id="confirmWrap" hidden>
+  <div id="confirmBox" class="glassPanel">
+    <div id="confirmText"></div>
+    <div id="confirmBtns">
+      <button id="confirmNo" class="pillBtn" type="button"></button>
+      <button id="confirmYes" class="pillBtn danger" type="button"></button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="glassPanel" hidden></div>
+
+<script src="core.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

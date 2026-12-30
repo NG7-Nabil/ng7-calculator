@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" fill="#000"/>
+  <g fill="#eef1f7"><circle cx="60" cy="80" r="3" opacity=".7"/><circle cx="450" cy="60" r="2.4" opacity=".6"/><circle cx="470" cy="430" r="3" opacity=".7"/><circle cx="45" cy="450" r="2.4" opacity=".55"/><circle cx="420" cy="180" r="2" opacity=".5"/></g>
+  <rect x="82" y="51" width="348" height="410" rx="66" fill="#22252e" fill-opacity=".92" stroke="#f4f6f8" stroke-opacity=".55" stroke-width="3"/>
+  <rect x="128" y="97" width="256" height="56" rx="18" fill="#f4f6f8" fill-opacity=".18"/>
+  <g fill="#f4f6f8" fill-opacity=".22" stroke="#f4f6f8" stroke-opacity=".65" stroke-width="2.5">
+    <circle cx="154" cy="205" r="37"/><circle cx="256" cy="205" r="37"/><circle cx="358" cy="205" r="37"/>
+    <circle cx="154" cy="300" r="37"/><circle cx="256" cy="300" r="37"/><circle cx="358" cy="300" r="37"/>
+    <circle cx="154" cy="394" r="37"/><circle cx="256" cy="394" r="37"/>
+  </g>
+  <circle cx="358" cy="394" r="37" fill="#f4f6f8"/>
+  <path d="M343 383h30M343 405h30" stroke="#050608" stroke-width="6" stroke-linecap="round"/>
+</svg>
