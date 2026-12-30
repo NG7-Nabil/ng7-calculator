@@ -11,7 +11,7 @@
   --key:linear-gradient(165deg,rgba(244,246,248,.13),rgba(244,246,248,.045) 55%,rgba(244,246,248,.08));
   --key-op:linear-gradient(165deg,rgba(244,246,248,.24),rgba(244,246,248,.10) 55%,rgba(244,246,248,.15));
 }
-html,body{height:100%}
+html,body{height:100%;overscroll-behavior:none}
 body{
   background:#000;color:var(--ink);overflow:hidden;
   font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans Arabic",sans-serif;
@@ -68,41 +68,62 @@ html[dir="rtl"] #convBack svg{transform:scaleX(-1)}
 /* ---------- top bar: floating pill switch + ⋮ ---------- */
 #topbar{position:relative;display:flex;align-items:center;gap:12px;z-index:30}
 #modePill{position:relative;flex:1;max-width:340px;height:56px;border-radius:999px;
-  display:flex;padding:5px;touch-action:none}
+  display:flex;padding:5px;touch-action:none;overflow:visible;
+  background:linear-gradient(160deg,rgba(244,246,248,.10),rgba(244,246,248,.03) 55%,rgba(244,246,248,.06));
+  backdrop-filter:blur(10px) saturate(1.5);-webkit-backdrop-filter:blur(10px) saturate(1.5)}
 #droplet{position:absolute;top:5px;bottom:5px;left:0;width:120px;z-index:0;
   border-radius:999px;pointer-events:none;will-change:transform;
   transform-origin:50% 50%;
-  background:linear-gradient(180deg,rgba(244,246,248,.20),rgba(244,246,248,.05));
-  border:1px solid rgba(244,246,248,.42);
-  backdrop-filter:blur(1px) saturate(1.5) brightness(1.08);
-  -webkit-backdrop-filter:blur(1px) saturate(1.5) brightness(1.08);
-  box-shadow:inset 0 1.5px 0 rgba(255,255,255,.85),
-    inset 0 -10px 16px rgba(244,246,248,.07),0 6px 18px rgba(0,0,0,.4)}
-html.glass-refract #droplet{
-  background:linear-gradient(180deg,rgba(244,246,248,.10),rgba(244,246,248,.02));
-  backdrop-filter:url(#ng7-drop-lens) saturate(1.65) brightness(1.12);
-  -webkit-backdrop-filter:url(#ng7-drop-lens) saturate(1.65) brightness(1.12)}
-#modePill.dragging #droplet{border-color:rgba(255,255,255,.65);
+  background:linear-gradient(180deg,rgba(255,255,255,.14),rgba(255,255,255,.015) 42%,rgba(255,255,255,.05));
+  border:1px solid rgba(255,255,255,.5);
+  backdrop-filter:blur(1px) saturate(1.6) brightness(1.14);
+  -webkit-backdrop-filter:blur(1px) saturate(1.6) brightness(1.14);
   box-shadow:inset 0 1.5px 0 rgba(255,255,255,.95),
-    inset 0 -12px 18px rgba(244,246,248,.10),0 10px 26px rgba(0,0,0,.5),
-    0 0 24px rgba(220,230,245,.18)}
+    inset 0 -1px 0 rgba(255,255,255,.28),
+    inset 2px 0 6px rgba(255,255,255,.14),
+    inset -2px 0 6px rgba(255,255,255,.14),
+    inset 0 -12px 18px rgba(244,246,248,.08),0 8px 22px rgba(0,0,0,.45)}
+#droplet::after{content:"";position:absolute;left:9%;right:9%;top:5px;height:38%;
+  border-radius:999px;pointer-events:none;
+  background:linear-gradient(180deg,rgba(255,255,255,.25),rgba(255,255,255,0));
+  opacity:calc(.3 + .45 * var(--swell,0))}
+html.glass-refract #droplet{
+  background:linear-gradient(180deg,rgba(255,255,255,.07),rgba(255,255,255,.008) 45%,rgba(255,255,255,.03));
+  backdrop-filter:url(#ng7-drop-lens) saturate(1.7) brightness(1.16);
+  -webkit-backdrop-filter:url(#ng7-drop-lens) saturate(1.7) brightness(1.16)}
+#modePill.dragging #droplet{border-color:rgba(255,255,255,.8);
+  box-shadow:inset 0 1.5px 0 #fff,
+    inset 0 -1px 0 rgba(255,255,255,.4),
+    inset 3px 0 9px rgba(255,255,255,.22),
+    inset -3px 0 9px rgba(255,255,255,.22),
+    inset 0 -14px 20px rgba(244,246,248,.12),0 12px 30px rgba(0,0,0,.5),
+    0 0 30px rgba(220,230,245,.22)}
 .modeBtn{flex:1;position:relative;z-index:1;display:flex;align-items:center;
   justify-content:center;gap:7px;border-radius:999px;color:var(--dim);
   font-size:15.5px;font-weight:650;transition:color .25s var(--ease)}
-.modeBtn svg{width:21px;height:21px;flex:none;transition:transform .3s var(--ease)}
+.modeBtn svg{width:21px;height:21px;flex:none}
+.modeBtn>*{transform:scale(var(--mag,1));transition:transform .12s linear}
 .modeBtn.on{color:#fff}
-.modeBtn.on svg{transform:scale(1.12)}
 .modeBtn.near{color:var(--ink)}
 #btnMenu{margin-inline-start:auto}
-#menuPop{position:absolute;top:64px;inset-inline-end:0;min-width:210px;
-  border-radius:22px;padding:7px;z-index:40;
-  animation:popIn .24s var(--ease)}
-@keyframes popIn{from{opacity:0;transform:translateY(-8px) scale(.97)}
-  to{opacity:1;transform:none}}
+#menuPop{position:absolute;top:0;inset-inline-end:0;min-width:216px;
+  border-radius:24px;padding:60px 7px 7px;z-index:40;will-change:transform;
+  transform-origin:50% 50%}
 #menuPop button{display:flex;align-items:center;gap:12px;width:100%;
-  padding:13px 14px;border-radius:15px;font-size:16px;font-weight:600;text-align:start}
+  padding:14px;border-radius:16px;font-size:16px;font-weight:600;text-align:start;
+  opacity:0;transform:translateY(7px) scale(.97);
+  transition:opacity .2s var(--ease),transform .26s var(--ease)}
+#menuPop.open button{opacity:1;transform:none}
+#menuPop.open button:nth-child(1){transition-delay:.1s}
+#menuPop.open button:nth-child(2){transition-delay:.16s}
+#menuPop.closing button{opacity:0;transform:translateY(5px) scale(.98);
+  transition-duration:.13s;transition-delay:0s}
 #menuPop button svg{width:22px;height:22px;color:var(--dim)}
 #menuPop button:active{background:rgba(244,246,248,.10)}
+#btnMenu{position:relative;z-index:39}
+@media (prefers-reduced-motion:reduce){
+  #menuPop button{transition-duration:.1s;transition-delay:0s!important}
+}
 
 /* ---------- views ---------- */
 #views{flex:1;min-height:0;position:relative}
@@ -331,7 +352,8 @@ html[dir="rtl"] .switch.on::after{transform:translateX(-23px)}
   background:rgba(0,0,0,.6);padding:24px}
 #confirmWrap[hidden]{display:none}
 #confirmBox{border-radius:26px;padding:24px;width:min(380px,100%);
-  animation:popIn .26s var(--ease)}
+  animation:growIn .3s var(--ease)}
+@keyframes growIn{from{opacity:0;transform:scale(.88)}to{opacity:1;transform:none}}
 #confirmText{font-size:17px;font-weight:620;line-height:1.6;text-align:center}
 #confirmBtns{display:flex;gap:10px;margin-top:20px}
 .pillBtn{flex:1;padding:14px;border-radius:999px;font-size:15.5px;font-weight:700;

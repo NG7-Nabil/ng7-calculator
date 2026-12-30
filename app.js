@@ -1,4 +1,4 @@
-/* NG7 CALCULATOR v1 — silver liquid glass on pure black, living stars.
+/* NG7 CALCULATOR v2 — silver liquid glass on pure black, living stars.
    Math lives in core.js (safe parser, no eval). Only the mode menu
    slides (NG7 menu + لمسة NG7 glass); settings are static. */
 "use strict";
@@ -32,7 +32,11 @@ const L = {
     between: "بين تاريخين", addSub: "إضافة / طرح أيام", days: "يوم",
     startDate: "التاريخ", endDate: "التاريخ الثاني", addDays: "عدد الأيام",
     result: "النتيجة", dec: "عشري", hex: "ست عشري", oct: "ثماني", bin: "ثنائي",
-    about: "حاسبة ومحول بزجاج NG7 السائل.\nكل شي على جهازك، بدون إنترنت." },
+    about: "حاسبة ومحول بزجاج NG7 السائل.\nكل شي على جهازك، بدون إنترنت.",
+    limits: "دقة عشرية حقيقية ٤٠ رقمًا: 0.1+0.2 = 0.3 والأعداد الكبيرة تبقى دقيقة. المضروب الدقيق حتى 1000!، والدوال العلمية بدقة ١٥ رقمًا.",
+    numeralNote: "أعداد موقعة بالإشارة (مو مكمل ثنائي)، بدقة غير محدودة.",
+    timeNote: "الشهر والسنة متوسطات تقويمية (السنة ٣٦٥٫٢٥ يوم).",
+    dataNote: "KB = ١٠٠٠ بايت و KiB = ١٠٢٤ بايت، مثل ما هي مكتوبة." },
   fr: { calculator: "Calculatrice", converter: "Convertisseur", history: "Historique",
     settings: "Réglages", today: "Aujourd'hui", yesterday: "Hier",
     noHistory: "Aucun calcul pour l'instant.\nIl apparaîtra ici.",
@@ -57,7 +61,11 @@ const L = {
     between: "Entre deux dates", addSub: "Ajouter / retirer", days: "jours",
     startDate: "Date", endDate: "Seconde date", addDays: "Nombre de jours",
     result: "Résultat", dec: "Décimal", hex: "Hexa", oct: "Octal", bin: "Binaire",
-    about: "Calculatrice et convertisseur en verre liquide NG7.\nTout reste sur l'appareil, hors ligne." },
+    about: "Calculatrice et convertisseur en verre liquide NG7.\nTout reste sur l'appareil, hors ligne.",
+    limits: "Vraie précision décimale (40 chiffres) : 0,1+0,2 = 0,3 et les grands entiers restent exacts. Factorielle exacte jusqu'à 1000!, fonctions scientifiques à 15 chiffres.",
+    numeralNote: "Nombres signés (pas de complément à deux), précision illimitée.",
+    timeNote: "Mois et année sont des moyennes calendaires (année = 365,25 jours).",
+    dataNote: "KB = 1000 octets, KiB = 1024 octets, tels qu'écrits." },
   en: { calculator: "Calculator", converter: "Converter", history: "History",
     settings: "Settings", today: "Today", yesterday: "Yesterday",
     noHistory: "No calculations yet.\nThey will appear here.",
@@ -82,7 +90,11 @@ const L = {
     between: "Between dates", addSub: "Add / subtract days", days: "days",
     startDate: "Date", endDate: "Second date", addDays: "Number of days",
     result: "Result", dec: "Decimal", hex: "Hex", oct: "Octal", bin: "Binary",
-    about: "Calculator and converter in NG7 liquid glass.\nEverything stays on your device, offline." },
+    about: "Calculator and converter in NG7 liquid glass.\nEverything stays on your device, offline.",
+    limits: "True decimal precision (40 digits): 0.1+0.2 = 0.3 and big integers stay exact. Exact factorial up to 1000!, scientific functions at 15 digits.",
+    numeralNote: "Sign-magnitude numbers (not two's complement), unlimited precision.",
+    timeNote: "Month and year are calendar averages (year = 365.25 days).",
+    dataNote: "KB = 1000 bytes and KiB = 1024 bytes, exactly as labelled." },
 };
 const t = (k) => (L[state.settings.lang] || L.ar)[k] || k;
 
@@ -92,6 +104,7 @@ const defaults = () => ({
   settings: { percent: "ratio", lang: "ar", decimal: ".", precision: 12,
     haptics: true, sound: false, history: true, stars: "dynamic" },
   history: [], rates: {}, mode: "calc", sciOpen: false, angle: "deg",
+  calc: { expr: "", cursor: 0, justEvaluated: false, ans: null, lastOp: null },
   conv: { cat: null, units: {}, input: "", inputs: {}, focus: "from",
     numeral: { fromBase: 10, toBase: 16, input: "" },
     date: { mode: "between", from: "", to: "", days: "30" },
@@ -108,6 +121,7 @@ try {
     state.conv.numeral = Object.assign(d.conv.numeral, (saved.conv || {}).numeral || {});
     state.conv.date = Object.assign(d.conv.date, (saved.conv || {}).date || {});
     state.conv.bmi = Object.assign(d.conv.bmi, (saved.conv || {}).bmi || {});
+    state.calc = Object.assign(d.calc, saved.calc || {});
   }
 } catch (e) { /* corrupted storage: start clean, never crash */ }
 let saveTimer = 0;
@@ -226,6 +240,7 @@ const pill = $("#modePill"), droplet = $("#droplet");
 const modeBtns = [...pill.querySelectorAll(".modeBtn")];
 let pillGeom = null, dropX = null, dropTarget = 0, dropAnim = null;
 let swell = 0, swellTarget = 0, dropVel = 0, dropRaf = 0, dropLastT = 0;
+let settleSquash = 0;
 let dragState = null, suppressModeClickUntil = 0;
 
 function measurePill() {
@@ -246,39 +261,52 @@ function renderDrop() {
   const w = pillGeom.tabs[0].width;
   const pad = Math.min(pillGeom.tabs[0].left, pillGeom.tabs[1].left);
   const innerR = pillGeom.width - pad;
-  /* stretch from velocity + swell; painted capsule clamped inside */
-  let sx = (1 + Math.min(.12, Math.abs(dropVel) * .009)) * (1 + .07 * swell);
-  const drawX = clamp(dropX, pad, innerR - w);
-  const room = Math.max(0, Math.min(drawX - pad, innerR - (drawX + w)));
-  sx = 1 + Math.min(sx - 1, (2 * room) / w);
-  const sy = 1 + .38 * swell;
+  /* swell + velocity stretch; painted capsule NEVER leaves the track:
+     at the extremes it shifts inward instead of losing its swell */
+  let sx = (1 + Math.min(.2, Math.abs(dropVel) * .014)) * (1 + .1 * swell);
+  const maxSx = (innerR - pad) / w;
+  sx = Math.min(sx, maxSx);
+  const extra = ((sx - 1) * w) / 2;
+  const drawX = clamp(dropX, pad + extra, innerR - w - extra);
+  const sy = 1 + .52 * swell - .1 * settleSquash;
   droplet.style.width = w + "px";
   droplet.style.transform = `translateX(${drawX.toFixed(2)}px) scale(${sx.toFixed(3)},${sy.toFixed(3)})`;
+  droplet.style.setProperty("--swell", swell.toFixed(3));
   const cx = dropX + w / 2;
   const near = Math.abs(pillGeom.tabs[0].center - cx) <=
                Math.abs(pillGeom.tabs[1].center - cx) ? 0 : 1;
-  modeBtns.forEach((b, i) => b.classList.toggle("near", i === near && !b.classList.contains("on")));
+  modeBtns.forEach((b, i) => {
+    b.classList.toggle("near", i === near && !b.classList.contains("on"));
+    /* lens magnification of the label under the droplet — the label
+       itself scales (sharp, single), never displacement-sampled */
+    const d = Math.abs(pillGeom.tabs[i].center - cx) / w;
+    const mag = 1 + .14 * swell * Math.max(0, 1 - d);
+    b.style.setProperty("--mag", mag.toFixed(3));
+  });
 }
 function dropStep(now) {
   const dt = Math.max(1, now - dropLastT); dropLastT = now;
   if (dropAnim) {
     const k = clamp((now - dropAnim.start) / dropAnim.dur, 0, 1);
-    const e = k * k * (3 - 2 * k); /* smoothstep: no rebound */
+    const e = 1 - Math.pow(1 - k, 4); /* fast out, soft landing, no rebound */
     const h = k * (1 - k) * (1 - k); /* carried velocity, never resets */
     const prev = dropX;
     dropX = dropAnim.from + (dropAnim.to - dropAnim.from) * e +
             dropAnim.v0 * dropAnim.dur * h;
     dropVel = ((dropX - prev) / dt) * 16.7;
-    if (k >= 1) { dropX = dropAnim.to; dropAnim = null; }
+    if (k >= 1) { dropX = dropAnim.to; dropAnim = null; settleSquash = 1; }
   } else {
     dropVel *= Math.exp(-dt / 60);
   }
-  const goal = swellTarget > 0 ? 1 : dropAnim ? .5 : 0;
-  const tau = goal > swell ? 75 : 150;
+  settleSquash *= Math.exp(-dt / 90);
+  if (settleSquash < .004) settleSquash = 0;
+  const goal = swellTarget > 0 ? 1 : dropAnim ? .55 : 0;
+  const tau = goal > swell ? 60 : 130;
   swell += (goal - swell) * (1 - Math.exp(-Math.min(50, dt) / tau));
   if (Math.abs(goal - swell) < .004) swell = goal;
   renderDrop();
-  if (!dropAnim && Math.abs(dropTarget - dropX) < .05 && swell < .004 && !dragState) {
+  if (!dropAnim && Math.abs(dropTarget - dropX) < .05 && swell < .004 &&
+      !settleSquash && !dragState) {
     dropX = dropTarget; swell = 0; dropVel = 0; dropRaf = 0; renderDrop(); return;
   }
   dropRaf = requestAnimationFrame(dropStep);
@@ -290,14 +318,14 @@ function glideDropTo(x, v0) {
   const now = performance.now();
   if (dropAnim) { /* retarget from where it IS, velocity carried */
     const k = clamp((now - dropAnim.start) / dropAnim.dur, 0, 1);
-    const e = k * k * (3 - 2 * k), h = k * (1 - k) * (1 - k);
+    const e = 1 - Math.pow(1 - k, 4), h = k * (1 - k) * (1 - k);
     dropX = dropAnim.from + (dropAnim.to - dropAnim.from) * e +
             dropAnim.v0 * dropAnim.dur * h;
   }
   const vel = v0 !== undefined ? v0 : dropVel / 16.7;
   dropTarget = x;
   const dist = x - dropX;
-  const dur = clamp(210 + Math.abs(dist) * .55, 230, 360);
+  const dur = clamp(190 + Math.abs(dist) * .5, 210, 330);
   const vCap = Math.abs(dist) > 4 ? (2.2 * Math.abs(dist)) / dur : 0;
   dropAnim = { from: dropX, to: x, start: now, dur,
     v0: clamp(vel, -vCap, vCap) };
@@ -338,21 +366,15 @@ pill.addEventListener("pointerdown", (e) => {
   pill.classList.add("dragging");
   try { pill.setPointerCapture(e.pointerId); } catch (err) {}
   startDropRaf();
-  /* press starts THE glide toward the pressed option; the page itself
-     waits for release (لمسة NG7 glass). Pressing current = nothing. */
-  const idx = nearestModeIdx(e.clientX);
-  if (modeBtns[idx].dataset.mode !== state.mode)
-    glideDropTo(pillGeom.tabs[idx].left);
+  /* لمسة NG7 glass: press only lifts/swells the lens where it sits.
+     Dragging scrubs it 1:1; a plain tap glides on release; the page
+     switches only on release, settling on the nearest option. */
 });
 pill.addEventListener("pointermove", (e) => {
   const d = dragState;
   if (!d || e.pointerId !== d.id) return;
   if (!d.moved && Math.abs(e.clientX - d.startX) <= 5) return;
-  if (!d.moved) {
-    d.moved = true;
-    if (Math.abs(dropX - d.pressX) > 2)
-      d.grabOffset = dropX - (e.clientX - pillGeom.left);
-  }
+  if (!d.moved) d.moved = true;
   e.preventDefault();
   dropAnim = null;
   const lo = Math.min(pillGeom.tabs[0].left, pillGeom.tabs[1].left);
@@ -398,7 +420,7 @@ function refreshLens() {
   const c = document.createElement("canvas");
   c.width = w; c.height = h;
   const ctx = c.getContext("2d"), img = ctx.createImageData(w, h);
-  const r = h / 2, cx = w / 2, cy = h / 2, bezel = 14, maxDisp = 8, mag = .05;
+  const r = h / 2, cx = w / 2, cy = h / 2, bezel = 18, maxDisp = 13, mag = .07;
   const scale = maxDisp * 2;
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const px = x + .5 - cx, py = y + .5 - cy;
@@ -426,7 +448,15 @@ function refreshLens() {
 }
 
 /* ---------------- calculator ---------------- */
-let expr = "", cursor = 0, justEvaluated = false, lastOp = null;
+let expr = state.calc.expr || "";
+let cursor = clamp(state.calc.cursor || 0, 0, expr.length);
+let justEvaluated = !!state.calc.justEvaluated && !!expr;
+let ansStr = state.calc.ans || null;
+let lastOp = state.calc.lastOp || null;
+function persistCalc() {
+  state.calc = { expr, cursor, justEvaluated, ans: ansStr, lastOp };
+  save();
+}
 let second = false;
 
 const SCI_KEYS = [
@@ -497,6 +527,7 @@ function renderExpr() {
   if (!expr) {
     el.className = "empty";
     el.innerHTML = '0<span class="cursor"></span>';
+    persistCalc();
     $("#preview").textContent = "";
     $("#preview").className = "";
     return;
@@ -513,7 +544,7 @@ function renderExpr() {
     if (fn) {
       const label = fn === "sqrt" ? "√"
         : fn.startsWith("a") ? fn.slice(1) + "⁻¹" : fn;
-      chars.push({ pos: i, html: `<span class="ch fn" data-pos="${i}">${label}</span>` });
+      chars.push({ pos: i, end: i + fn.length, html: `<span class="ch fn" data-pos="${i}" data-end="${i + fn.length}">${label}</span>` });
       i += fn.length;
       continue;
     }
@@ -524,13 +555,19 @@ function renderExpr() {
       while (j < expr.length && /[0-9.]/.test(expr[j])) j++;
       const num = expr.slice(i, j);
       const [ip, fp] = num.split(".");
-      const grouped = ip.replace(/\B(?=(\d{3})+(?!\d))/g, " ");
-      let disp = grouped + (fp !== undefined ? dec + fp : "");
-      if (num.endsWith(".")) disp = grouped + dec;
-      [...disp].forEach((dc, k) => {
-        chars.push({ pos: i + Math.min(k, num.length),
-          html: `<span class="ch" data-pos="${i + Math.min(k, num.length)}">${dc}</span>` });
-      });
+      for (let k = 0; k < ip.length; k++) {
+        if (k > 0 && (ip.length - k) % 3 === 0)
+          chars.push({ pos: i + k, html: `<span class="ch" data-pos="${i + k}">\u2009</span>` });
+        chars.push({ pos: i + k, html: `<span class="ch" data-pos="${i + k}">${ip[k]}</span>` });
+      }
+      if (fp !== undefined) {
+        const dotPos = i + ip.length;
+        chars.push({ pos: dotPos, html: `<span class="ch" data-pos="${dotPos}">${dec}</span>` });
+        for (let k = 0; k < fp.length; k++) {
+          const pos = dotPos + 1 + k;
+          chars.push({ pos, html: `<span class="ch" data-pos="${pos}">${fp[k]}</span>` });
+        }
+      }
       i = j;
       continue;
     }
@@ -546,6 +583,7 @@ function renderExpr() {
   }
   if (!inserted) html += cursorHtml;
   el.innerHTML = html;
+  persistCalc();
   const len = expr.length;
   el.style.fontSize = len <= 11 ? "" : len <= 16 ? "42px" : len <= 24 ? "34px" : "27px";
   const scroller = $("#exprScroll");
@@ -584,8 +622,15 @@ const nextChar = () => expr[cursor] || "";
 
 function freshIfEvaluated() {
   if (justEvaluated && cursor === expr.length) {
-    expr = ""; cursor = 0; justEvaluated = false; lastOp = null;
+    expr = ""; cursor = 0; justEvaluated = false; lastOp = null; ansStr = null;
   }
+}
+/* continue from the exact ANS, never from the rounded display */
+function continueFromAns(suffix) {
+  const base = ansStr.includes("*10^") ? "(" + ansStr + ")" : ansStr;
+  expr = base + suffix;
+  cursor = expr.length;
+  justEvaluated = false;
 }
 /* span of the operand ending at cursor (number, constant, group,
    function call) — for √x, 1/x, x² wrapping like his calculator */
@@ -645,6 +690,9 @@ function pressKey(id) {
     insertText(".");
   } else if (["add", "sub", "mul", "div"].includes(id)) {
     const op = { add: "+", sub: "-", mul: "*", div: "/" }[id];
+    if (justEvaluated && ansStr && cursor === expr.length) {
+      continueFromAns(op); renderExpr(); return;
+    }
     justEvaluated = false;
     if (!expr) { if (op === "-") insertText("-"); }
     else if ("+-*/^(".includes(prevChar())) {
@@ -654,9 +702,10 @@ function pressKey(id) {
       }
     } else insertText(op);
   } else if (id === "pct") {
-    if (/[0-9)πe%!]/.test(prevChar())) { justEvaluated = false; insertText("%"); }
+    if (justEvaluated && ansStr && cursor === expr.length) continueFromAns("%");
+    else if (/[0-9)πe%!]/.test(prevChar())) { justEvaluated = false; insertText("%"); }
   } else if (id === "ac") {
-    expr = ""; cursor = 0; justEvaluated = false; lastOp = null;
+    expr = ""; cursor = 0; justEvaluated = false; lastOp = null; ansStr = null;
   } else if (id === "del") {
     if (cursor > 0) {
       /* delete a whole function name at once */
@@ -681,12 +730,14 @@ function pressKey(id) {
 
 function pressEquals() {
   if (!expr) return;
-  if (justEvaluated && lastOp) {
-    const repeated = expr + lastOp.op + lastOp.rhs;
+  if (justEvaluated && lastOp && ansStr) {
+    const base = ansStr.includes("*10^") ? "(" + ansStr + ")" : ansStr;
+    const repeated = base + lastOp.op + lastOp.rhs;
     try {
       const v = Core.evaluate(repeated, calcOpts());
       pushHistory(repeated, v);
-      expr = Core.plainNumber(v, S().precision);
+      ansStr = Core.exprNumber(v);
+      expr = Core.displayPlain(v, S().precision);
       cursor = expr.length;
       renderExpr();
     } catch (e) { showError(e); }
@@ -700,7 +751,8 @@ function pressEquals() {
     const v = Core.evaluate(s, calcOpts());
     lastOp = Core.lastOperation(s);
     if (!/^-?[0-9.]+$/.test(s)) pushHistory(s, v);
-    expr = Core.plainNumber(v, S().precision);
+    ansStr = Core.exprNumber(v);
+    expr = Core.displayPlain(v, S().precision);
     cursor = expr.length;
     justEvaluated = true;
     renderExpr();
@@ -717,13 +769,16 @@ function showError(e) {
 }
 function pushHistory(rawExpr, value) {
   if (!S().history) return;
-  state.history.unshift({ expr: rawExpr,
-    result: Core.plainNumber(value, S().precision), ts: Date.now() });
+  const result = Core.plainNumber(value);
+  const top = state.history[0];
+  if (top && top.expr === rawExpr && top.result === result &&
+      Date.now() - top.ts < 1500) return; /* no double-tap duplicates */
+  state.history.unshift({ expr: rawExpr, result, ts: Date.now() });
   state.history = state.history.slice(0, 300);
   save();
 }
 function prettyExpr(raw) {
-  return raw.replace(/\*/g, "×").replace(/\//g, "÷").replace(/-/g, "−")
+  return raw.replace(/[0-9]+\.[0-9]{12,}/g, "Ans").replace(/\*/g, "×").replace(/\//g, "÷").replace(/-/g, "−")
     .replace(/asin/g, "sin⁻¹").replace(/acos/g, "cos⁻¹")
     .replace(/atan/g, "tan⁻¹").replace(/sqrt/g, "√");
 }
@@ -747,15 +802,23 @@ function pressSci(id) {
     if (second) wrapOperand("e^(", ")");
     else insertText("ln(");
   } else if (id === "sqrt") {
-    if (second) { if (lastOperandSpan()) { insertText("^2"); } }
+    if (second) {
+      if (justEvaluated && ansStr && cursor === expr.length) continueFromAns("^2");
+      else if (lastOperandSpan()) insertText("^2");
+    }
     else if (lastOperandSpan() && !justEvaluated) wrapOperand("sqrt(", ")");
     else { freshIfEvaluated(); insertText("sqrt("); }
   } else if (id === "pow") {
-    if (/[0-9)πe%!]/.test(prevChar())) { justEvaluated = false; insertText("^"); }
+    if (justEvaluated && ansStr && cursor === expr.length) continueFromAns("^");
+    else if (/[0-9)πe%!]/.test(prevChar())) { justEvaluated = false; insertText("^"); }
   } else if (id === "fact") {
-    if (/[0-9)πe]/.test(prevChar())) { justEvaluated = false; insertText("!"); }
+    if (justEvaluated && ansStr && cursor === expr.length) continueFromAns("!");
+    else if (/[0-9)πe]/.test(prevChar())) { justEvaluated = false; insertText("!"); }
   } else if (id === "recip") {
-    if (lastOperandSpan()) wrapOperand("(1/", ")");
+    if (justEvaluated && ansStr && cursor === expr.length) {
+      expr = "(1/(" + ansStr + "))"; cursor = expr.length; justEvaluated = false;
+    }
+    else if (lastOperandSpan()) wrapOperand("(1/", ")");
     else insertText("(1/");
   } else if (id === "lparen") {
     freshIfEvaluated(); insertText("(");
@@ -806,9 +869,13 @@ function wireKeys(container, handler) {
     downAt = Date.now(); downX = e.clientX; longFired = false;
     longTimer = setTimeout(() => {
       longFired = true;
+      if (justEvaluated && ansStr) {
+        copyText(Core.plainNumber(Core.evaluate(ansStr, calcOpts())));
+        return;
+      }
       const r = Core.preview(expr, calcOpts());
       copyText(r && r.value !== undefined
-        ? Core.plainNumber(r.value, S().precision) : expr);
+        ? Core.plainNumber(r.value) : expr);
     }, 560);
   });
   disp.addEventListener("pointermove", (e) => {
@@ -823,10 +890,11 @@ function wireKeys(container, handler) {
     for (const sp of spans) {
       const r = sp.getBoundingClientRect();
       const pos = parseInt(sp.dataset.pos, 10);
+      const end = parseInt(sp.dataset.end || pos + 1, 10);
       const dL = Math.abs(e.clientX - r.left);
       const dR = Math.abs(e.clientX - r.right);
       if (dL < bestD) { bestD = dL; best = pos; }
-      if (dR < bestD) { bestD = dR; best = pos + 1; }
+      if (dR < bestD) { bestD = dR; best = end; }
     }
     cursor = clamp(best, 0, expr.length);
     justEvaluated = false;
@@ -938,6 +1006,8 @@ function renderConverter() {
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4v13M4 13.5 7 17l3-3.5M17 20V7M14 10.5 17 7l3 3.5"/></svg>
       </button></div>` +
       fieldHtml("to", t("to"), "", `<select class="unitSel" data-unit="to">${unitOptions(cat, to)}</select>`) +
+      (cat === "time" ? `<p class="convNote">${t("timeNote")}</p>` : "") +
+      (cat === "data" ? `<p class="convNote">${t("dataNote")}</p>` : "") +
       (cat === "currency"
         ? `<div class="rateRow"><span data-rate-label></span>
              <input data-rate inputmode="decimal" aria-label="rate">
@@ -994,7 +1064,8 @@ function renderConverter() {
       baseSeg("fromBase") +
       `<div class="convField"><div class="lab"><span>${t("to")}</span></div>
          <div class="val small" data-val="numTo"></div></div>` +
-      baseSeg("toBase");
+      baseSeg("toBase") +
+      `<p class="convNote">${t("numeralNote")}</p>`;
     body.querySelectorAll("[data-base]").forEach((row) => {
       row.addEventListener("click", (e) => {
         const b = e.target.closest("[data-baseval]");
@@ -1057,8 +1128,8 @@ function renderConverter() {
   buildConvKeypad();
 }
 function convValue() {
-  const v = parseFloat(state.conv.input);
-  return Number.isFinite(v) ? v : 0;
+  const s = state.conv.input;
+  return s && s !== "-" && s !== "." ? s : "0"; /* exact decimal string */
 }
 function updateConvValues() {
   const cat = state.conv.cat;
@@ -1087,7 +1158,7 @@ function updateConvValues() {
       if (lab) lab.textContent = `1 ${from} =`;
       const rateInput = body.querySelector("[data-rate]");
       if (rateInput && document.activeElement !== rateInput)
-        rateInput.value = Core.plainNumber(pair, 8);
+        rateInput.value = Core.displayPlain(pair, 8);
       const note = body.querySelector(".convNote");
       if (note) note.textContent = `${t("approx")} (${to})`;
     }
@@ -1119,7 +1190,7 @@ function updateConvValues() {
     const b = state.conv.bmi;
     set("bmiH", b.h); set("bmiW", b.w);
     try {
-      const r = Core.bmi(parseFloat(b.w), parseFloat(b.h));
+      const r = Core.bmi(b.w || "0", b.h || "0");
       set("bmiResult", Core.formatNumber(r.value, { precision: 4, decimal: S().decimal }));
       set("bmiCat", t(r.category));
       const dot = body.querySelector('[data-val="bmiDot"]');
@@ -1174,9 +1245,9 @@ function editNumeric(current, key, allowDot = true) {
     if (!allowDot || current.includes(".")) return current;
     return (current === "" || current === "-" ? current + "0" : current) + ".";
   }
-  if (current.replace("-", "").replace(".", "").length >= 15) return current;
+  if (current.replace("-", "").replace(".", "").length >= 18) return current;
   if (current === "0") return key === "00" ? "0" : key;
-  if (current === "-0") return "-" + key;
+  if (current === "-0") return key === "00" ? "-0" : "-" + key;
   return current + key;
 }
 function pressConvKey(key) {
@@ -1245,7 +1316,7 @@ function renderHistory() {
     html += `<div class="histItem" data-hist="${idx}" role="button" tabindex="0">
       <div class="histMain">
         <div class="histExpr">${prettyExpr(h.expr)}</div>
-        <div class="histRes">= ${Core.formatNumber(parseFloat(h.result), fmtOpts())}</div>
+        <div class="histRes" style="font-size:${Core.formatNumber(h.result, fmtOpts()).length > 26 ? 16 : Core.formatNumber(h.result, fmtOpts()).length > 18 ? 19 : 24}px">= ${Core.formatNumber(h.result, fmtOpts())}</div>
       </div>
       <button class="histBtn" data-hist-copy="${idx}" type="button" aria-label="${t("copy")}">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>
@@ -1261,7 +1332,8 @@ function renderHistory() {
     item.addEventListener("click", (e) => {
       if (e.target.closest("[data-hist-copy],[data-hist-del]")) return;
       const h = state.history[parseInt(item.dataset.hist, 10)];
-      expr = h.expr; cursor = expr.length; justEvaluated = false; lastOp = null;
+      expr = h.expr; cursor = expr.length; justEvaluated = false;
+      lastOp = null; ansStr = null;
       if (state.mode !== "calc") switchMode("calc");
       closeSheet(); renderExpr();
     });
@@ -1325,8 +1397,9 @@ function renderSettings() {
     </div>
     <div class="aboutBox">
       <img src="icons/icon-192.png" alt="">
-      <div><b>NG7 CALCULATOR</b> · v1</div>
+      <div><b>NG7 CALCULATOR</b> · v2</div>
       <div>${t("about").replace("\n", "<br>")}</div>
+      <div style="margin-top:8px">${t("limits")}</div>
     </div>`;
   body.querySelectorAll("[data-setting]").forEach((seg) => {
     seg.addEventListener("click", (e) => {
@@ -1353,18 +1426,86 @@ function renderSettings() {
   });
 }
 
-/* ---------------- menu popover ---------------- */
-const menuPop = $("#menuPop");
-$("#btnMenu").addEventListener("click", (e) => {
-  e.stopPropagation(); feedback();
-  menuPop.hidden = !menuPop.hidden;
-});
+/* ---------------- ⋮ menu: container-transform morph ----------------
+   The button itself grows into the menu panel and shrinks back into
+   the button (iOS/HyperOS morph language) — never fades in from
+   hiding. One WAAPI animation, interruptible: rapid taps reverse it
+   from its current state. Items reveal staggered as the panel grows. */
+const menuPop = $("#menuPop"), btnMenu = $("#btnMenu");
+let menuAnim = null, menuOpen = false, menuClosing = false;
+function menuMorph(open) {
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (open) {
+    menuPop.hidden = false;
+    menuPop.classList.remove("closing");
+    /* measure final box, then start from the button's box */
+    menuPop.style.transform = "none";
+    const pr = menuPop.getBoundingClientRect();
+    const br = btnMenu.getBoundingClientRect();
+    const dx = (br.left + br.width / 2) - (pr.left + pr.width / 2);
+    const dy = (br.top + br.height / 2) - (pr.top + pr.height / 2);
+    const sx = br.width / pr.width, sy = br.height / pr.height;
+    menuPop.style.transformOrigin = "50% 50%";
+    if (menuAnim) menuAnim.cancel();
+    menuAnim = menuPop.animate(
+      reduced
+        ? [{ opacity: 0 }, { opacity: 1 }]
+        : [
+            { transform: `translate(${dx}px,${dy}px) scale(${sx},${sy})`,
+              borderRadius: "999px", opacity: .92 },
+            { transform: "translate(0,0) scale(1,1)",
+              borderRadius: "24px", opacity: 1 },
+          ],
+      { duration: reduced ? 120 : 340, easing: "cubic-bezier(.32,.72,.24,1)",
+        fill: "both" });
+    menuOpen = true; menuClosing = false;
+    btnMenu.setAttribute("aria-expanded", "true");
+    menuPop.classList.add("open");
+  } else {
+    if (!menuOpen && menuPop.hidden) return;
+    menuOpen = false; menuClosing = true;
+    btnMenu.setAttribute("aria-expanded", "false");
+    menuPop.classList.remove("open");
+    menuPop.classList.add("closing");
+    if (menuAnim && !reduced) {
+      menuAnim.playbackRate = -1.35; /* close a touch faster, same path */
+      menuAnim.play();
+    } else if (menuAnim) {
+      menuAnim.reverse();
+    }
+    const done = () => {
+      if (!menuOpen) { menuPop.hidden = true; menuPop.classList.remove("closing"); }
+      menuClosing = false;
+    };
+    if (menuAnim) menuAnim.finished.then(done).catch(done);
+    else done();
+  }
+}
+function toggleMenu() {
+  feedback();
+  if (menuOpen) menuMorph(false);
+  else if (menuClosing && menuAnim) { /* reverse mid-close, no jump */
+    menuOpen = true; menuClosing = false;
+    btnMenu.setAttribute("aria-expanded", "true");
+    menuPop.classList.add("open");
+    menuPop.classList.remove("closing");
+    menuAnim.playbackRate = 1;
+    menuAnim.play();
+  } else menuMorph(true);
+}
+btnMenu.addEventListener("click", (e) => { e.stopPropagation(); toggleMenu(); });
 document.addEventListener("pointerdown", (e) => {
-  if (!menuPop.hidden && !e.target.closest("#menuPop,#btnMenu"))
-    menuPop.hidden = true;
+  if (menuOpen && !e.target.closest("#menuPop,#btnMenu")) menuMorph(false);
 });
-$("#menuHistory").addEventListener("click", () => { menuPop.hidden = true; openSheet("history"); });
-$("#menuSettings").addEventListener("click", () => { menuPop.hidden = true; openSheet("settings"); });
+function menuGo(kind) {
+  menuMorph(false);
+  setTimeout(() => openSheet(kind), 210); /* chained: shrink, then sheet */
+}
+menuPop.addEventListener("click", (e) => {
+  if (e.target === menuPop) menuMorph(false); /* tap where the button was */
+});
+$("#menuHistory").addEventListener("click", () => menuGo("history"));
+$("#menuSettings").addEventListener("click", () => menuGo("settings"));
 
 /* ---------------- language ---------------- */
 function applyLanguage() {
@@ -1438,12 +1579,14 @@ function init() {
   }
 }
 init();
-window.__NG7CALC__ = { version: "v1", getState: () => state,
+window.__NG7CALC__ = { version: "v2", getState: () => state,
   getExpr: () => expr, getCursor: () => cursor,
+  getAns: () => ansStr, isMenuOpen: () => menuOpen,
+  getDrop: () => ({ x: dropX, swell, mode: state.mode }),
   back: () => { /* Android back: close the topmost layer first */
     if (!$("#confirmWrap").hidden) { $("#confirmWrap").hidden = true; return true; }
     if (!$("#sheetWrap").hidden) { closeSheet(); return true; }
-    if (!menuPop.hidden) { menuPop.hidden = true; return true; }
+    if (menuOpen) { menuMorph(false); return true; }
     if (state.conv.cat) { closeConverter(); return true; }
     return false;
   } };
