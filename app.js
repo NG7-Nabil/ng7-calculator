@@ -1,4 +1,4 @@
-/* NG7 CALCULATOR v2 — silver liquid glass on pure black, living stars.
+/* NG7 CALCULATOR v3 — silver liquid glass on pure black, living stars.
    Math lives in core.js (safe parser, no eval). Only the mode menu
    slides (NG7 menu + لمسة NG7 glass); settings are static. */
 "use strict";
@@ -156,12 +156,116 @@ function feedback() {
     osc.start(now); osc.stop(now + 0.08);
   } catch (e) {}
 }
+/* ---------------- motion core: critically-damped springs -----------
+   Research basis (v3): iOS fluid interfaces + Material 3 container
+   transform. Every transition is a spring over a 0..1 (or px) value:
+   interruptible at any instant, velocity carries through retargets
+   (no velocity reset = no jump), zeta=1 settles with no rebound.
+   Only transform/opacity/clip-path move; layout size is interpolated
+   only for the small scientific panel where siblings must travel. */
+const REDUCED = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const smoothstep = (a, b, x) => { const k = clamp((x - a) / (b - a), 0, 1);
+  return k * k * (3 - 2 * k); };
+/* Compositor springs: WAAPI animates the registered --p property
+   with spring-sampled keyframes; surfaces derive transform/opacity/
+   clip from --p in CSS. Motion runs on the compositor clock, so a
+   main-thread stall cannot teleport it. Retargeting reads current
+   position+velocity from the analytic curve — both continuous. */
+const springs = new Map();
+function springCurve(x0, v0, target, response, t) {
+  const w = (2 * Math.PI) / response, d = x0 - target;
+  const e = Math.exp(-w * t);
+  return { x: target + (d * (1 + w * t) + v0 * t) * e,
+           v: (v0 * (1 - w * t) - d * w * w * t) * e };
+}
+function springCurrent(key, fallback) {
+  const sp = springs.get(key);
+  if (!sp) return fallback;
+  const t = Math.min(sp.dur, Math.max(0,
+    (sp.anims[0] ? sp.anims[0].currentTime || 0 : 0))) / 1000;
+  return springCurve(sp.x0, sp.v0, sp.target, sp.response, t).x;
+}
+function springWAAPI(key, elements, opts) {
+  const prev = springs.get(key);
+  let x0 = opts.from ?? 0, v0 = opts.velocity ?? 0;
+  if (prev) {
+    const t = Math.min(prev.dur, Math.max(0,
+      prev.anims[0] ? prev.anims[0].currentTime || 0 : 0)) / 1000;
+    const cur = springCurve(prev.x0, prev.v0, prev.target, prev.response, t);
+    x0 = cur.x; if (opts.velocity === undefined) v0 = cur.v;
+    prev.anims.forEach((a) => a.cancel());
+    springs.delete(key);
+  }
+  const response = opts.response ?? .42;
+  const dur = Math.round(response * 2100);
+  const prop = opts.prop || "--p";
+  elements.forEach((el) => el.style.setProperty(prop, x0.toFixed(4)));
+  if (REDUCED) {
+    elements.forEach((el) => el.style.setProperty(prop, opts.to));
+    if (opts.onDone) opts.onDone();
+    return;
+  }
+  const frames = [];
+  const N = 72;
+  for (let i = 0; i <= N; i++) {
+    const t = (dur / 1000) * (i / N);
+    const { x } = springCurve(x0, v0, opts.to, response, t);
+    frames.push({ [prop]: (i === N ? opts.to : x).toFixed(4),
+      offset: i / N });
+  }
+  const anims = elements.map((el) => el.animate(frames,
+    { duration: dur, easing: "linear", fill: "both" }));
+  const sp = { x0, v0, target: opts.to, response, dur, anims };
+  springs.set(key, sp);
+  Promise.all(anims.map((a) => a.finished)).then(() => {
+    if (springs.get(key) !== sp) return;
+    springs.delete(key);
+    elements.forEach((el) => el.style.setProperty(prop, opts.to));
+    anims.forEach((a) => a.cancel());
+    if (opts.onDone) opts.onDone();
+  }).catch(() => {});
+}
+/* fade-through for structural content swaps: out, swap while faded,
+   in — one chained timeline, never a hard cut */
+function fadeThrough(el, swap) {
+  if (!el || REDUCED) { swap(); return; }
+  if (el._fade) el._fade.cancel();
+  const out = el.animate(
+    [{ opacity: 1, transform: "translateY(0)" },
+     { opacity: 0, transform: "translateY(6px)" }],
+    { duration: 130, easing: "cubic-bezier(.3,0,.8,.15)", fill: "both" });
+  el._fade = out;
+  out.finished.then(() => {
+    swap();
+    const inn = el.animate(
+      [{ opacity: 0, transform: "translateY(-6px)" },
+       { opacity: 1, transform: "translateY(0)" }],
+      { duration: 240, easing: "cubic-bezier(.05,.7,.1,1)", fill: "both" });
+    el._fade = inn;
+    inn.finished.then(() => { if (el._fade === inn) el._fade = null; })
+      .catch(() => {});
+  }).catch(() => {});
+}
+function staggerIn(els, opts = {}) {
+  if (REDUCED) return;
+  [...els].forEach((el, i) => {
+    el.animate(
+      [{ opacity: 0, transform: `translateY(${opts.y ?? 14}px) scale(${opts.scale ?? .96})` },
+       { opacity: 1, transform: "translateY(0) scale(1)" }],
+      { duration: opts.dur ?? 420, delay: (opts.base ?? 0) + i * (opts.step ?? 26),
+        easing: "cubic-bezier(.22,1,.36,1)", fill: "backwards" });
+  });
+}
 let toastTimer = 0;
 function toast(msg) {
   const el = $("#toast");
   el.textContent = msg; el.hidden = false;
+  springWAAPI("toast", [el], { prop: "--tp", from: 0, to: 1, response: .38 });
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { el.hidden = true; }, 1600);
+  toastTimer = setTimeout(() => {
+    springWAAPI("toast", [el], { prop: "--tp", to: 0, response: .34,
+      onDone: () => { el.hidden = true; } });
+  }, 1600);
 }
 async function copyText(text) {
   if (!text) return;
@@ -228,6 +332,27 @@ document.addEventListener("visibilitychange", () => {
   document.body.classList.toggle("page-hidden", document.hidden);
 });
 function applyStars() { document.body.dataset.stars = S().stars; }
+/* star drift: phase integrates a speed factor that LERPS between
+   living/calm/still — changing the setting never jumps the sky */
+let starPhase = 0, starSpeed = 1, starLastT = 0;
+function starLoop(now) {
+  const dt = Math.min(64, now - starLastT) / 1000; starLastT = now;
+  const goal = REDUCED || document.hidden ? 0
+    : S().stars === "off" ? 0 : S().stars === "calm" ? .32 : 1;
+  starSpeed += (goal - starSpeed) * (1 - Math.exp(-dt / .9));
+  if (Math.abs(goal - starSpeed) < .002) starSpeed = goal;
+  starPhase += dt * starSpeed;
+  const t = starPhase;
+  const L1 = $("#stars1"), L2 = $("#stars2"), L3 = $("#stars3");
+  if (L1) L1.style.transform =
+    `translate3d(${(Math.sin(t * .061) * 15).toFixed(2)}px,${(Math.sin(t * .047 + 1.3) * 10).toFixed(2)}px,0)`;
+  if (L2) L2.style.transform =
+    `translate3d(${(Math.sin(t * .083 + 2.1) * -13).toFixed(2)}px,${(Math.cos(t * .069) * 11).toFixed(2)}px,0)`;
+  if (L3) L3.style.transform =
+    `translate3d(${(Math.cos(t * .11 + .6) * 16).toFixed(2)}px,${(Math.sin(t * .097 + 3.4) * -12).toFixed(2)}px,0)`;
+  requestAnimationFrame(starLoop);
+}
+requestAnimationFrame((now) => { starLastT = now; starLoop(now); });
 
 /* ---------------- NG7 menu: liquid-glass droplet ----------------
    Finger 1:1 with grab offset kept, swells under the finger, painted
@@ -238,7 +363,8 @@ function applyStars() { document.body.dataset.stars = S().stars; }
    blur/tint tier elsewhere. */
 const pill = $("#modePill"), droplet = $("#droplet");
 const modeBtns = [...pill.querySelectorAll(".modeBtn")];
-let pillGeom = null, dropX = null, dropTarget = 0, dropAnim = null;
+let pillGeom = null, dropX = null, dropTarget = 0, dropGliding = false;
+let dropFrom = 0, dropVel0 = 0, dropStart = 0;
 let swell = 0, swellTarget = 0, dropVel = 0, dropRaf = 0, dropLastT = 0;
 let settleSquash = 0;
 let dragState = null, suppressModeClickUntil = 0;
@@ -263,7 +389,7 @@ function renderDrop() {
   const innerR = pillGeom.width - pad;
   /* swell + velocity stretch; painted capsule NEVER leaves the track:
      at the extremes it shifts inward instead of losing its swell */
-  let sx = (1 + Math.min(.2, Math.abs(dropVel) * .014)) * (1 + .1 * swell);
+  let sx = (1 + Math.min(.2, Math.abs(dropVel) * .00022)) * (1 + .1 * swell);
   const maxSx = (innerR - pad) / w;
   sx = Math.min(sx, maxSx);
   const extra = ((sx - 1) * w) / 2;
@@ -285,29 +411,31 @@ function renderDrop() {
   });
 }
 function dropStep(now) {
-  const dt = Math.max(1, now - dropLastT); dropLastT = now;
-  if (dropAnim) {
-    const k = clamp((now - dropAnim.start) / dropAnim.dur, 0, 1);
-    const e = 1 - Math.pow(1 - k, 4); /* fast out, soft landing, no rebound */
-    const h = k * (1 - k) * (1 - k); /* carried velocity, never resets */
-    const prev = dropX;
-    dropX = dropAnim.from + (dropAnim.to - dropAnim.from) * e +
-            dropAnim.v0 * dropAnim.dur * h;
-    dropVel = ((dropX - prev) / dt) * 16.7;
-    if (k >= 1) { dropX = dropAnim.to; dropAnim = null; settleSquash = 1; }
-  } else {
-    dropVel *= Math.exp(-dt / 60);
+  const dt = Math.min(100, Math.max(1, now - dropLastT)) / 1000;
+  dropLastT = now;
+  if (dropGliding && !dragState) {
+    const t = Math.max(0, (now - dropStart) / 1000);
+    const w = (2 * Math.PI) / .36, d = dropFrom - dropTarget;
+    const e = Math.exp(-w * t);
+    dropX = dropTarget + (d * (1 + w * t) + dropVel0 * t) * e;
+    dropVel = (dropVel0 * (1 - w * t) - d * w * w * t) * e;
+    if ((Math.abs(dropX - dropTarget) < .05 && Math.abs(dropVel) < 6) ||
+        t > 1.2) {
+      dropX = dropTarget; dropVel = 0; dropGliding = false;
+      settleSquash = Math.min(1, settleSquash + .55);
+    }
+  } else if (!dragState) {
+    dropVel *= Math.exp(-dt / .06);
   }
-  settleSquash *= Math.exp(-dt / 90);
+  settleSquash *= Math.exp(-dt / .09);
   if (settleSquash < .004) settleSquash = 0;
-  const goal = swellTarget > 0 ? 1 : dropAnim ? .55 : 0;
-  const tau = goal > swell ? 60 : 130;
-  swell += (goal - swell) * (1 - Math.exp(-Math.min(50, dt) / tau));
+  const goal = swellTarget > 0 ? 1 : dropGliding ? .55 : 0;
+  const tau = goal > swell ? .06 : .13;
+  swell += (goal - swell) * (1 - Math.exp(-dt / tau));
   if (Math.abs(goal - swell) < .004) swell = goal;
   renderDrop();
-  if (!dropAnim && Math.abs(dropTarget - dropX) < .05 && swell < .004 &&
-      !settleSquash && !dragState) {
-    dropX = dropTarget; swell = 0; dropVel = 0; dropRaf = 0; renderDrop(); return;
+  if (!dropGliding && swell < .004 && !settleSquash && !dragState) {
+    swell = 0; dropVel = 0; dropRaf = 0; renderDrop(); return;
   }
   dropRaf = requestAnimationFrame(dropStep);
 }
@@ -315,42 +443,57 @@ function startDropRaf() {
   if (!dropRaf) { dropLastT = performance.now(); dropRaf = requestAnimationFrame(dropStep); }
 }
 function glideDropTo(x, v0) {
-  const now = performance.now();
-  if (dropAnim) { /* retarget from where it IS, velocity carried */
-    const k = clamp((now - dropAnim.start) / dropAnim.dur, 0, 1);
-    const e = 1 - Math.pow(1 - k, 4), h = k * (1 - k) * (1 - k);
-    dropX = dropAnim.from + (dropAnim.to - dropAnim.from) * e +
-            dropAnim.v0 * dropAnim.dur * h;
+  if (dropGliding) { /* read current position+velocity, carry both */
+    const now = performance.now();
+    const t = Math.max(0, (now - dropStart) / 1000);
+    const w = (2 * Math.PI) / .36, d = dropFrom - dropTarget;
+    const e = Math.exp(-w * t);
+    dropX = dropTarget + (d * (1 + w * t) + dropVel0 * t) * e;
+    dropVel = (dropVel0 * (1 - w * t) - d * w * w * t) * e;
   }
-  const vel = v0 !== undefined ? v0 : dropVel / 16.7;
+  dropFrom = dropX;
+  dropVel0 = clamp(v0 !== undefined ? v0 : dropVel, -2600, 2600);
+  dropVel = dropVel0;
   dropTarget = x;
-  const dist = x - dropX;
-  const dur = clamp(190 + Math.abs(dist) * .5, 210, 330);
-  const vCap = Math.abs(dist) > 4 ? (2.2 * Math.abs(dist)) / dur : 0;
-  dropAnim = { from: dropX, to: x, start: now, dur,
-    v0: clamp(vel, -vCap, vCap) };
+  dropStart = performance.now();
+  dropGliding = true;
   startDropRaf();
 }
 function placeDrop(animate) {
   const g = measurePill();
   const tab = g.tabs[modeIndex(state.mode)];
   if (!animate || dropX === null) {
-    dropAnim = null; dropX = dropTarget = tab.left; swell = 0; renderDrop();
+    dropGliding = false; dropVel = 0;
+    dropX = dropTarget = tab.left; swell = 0; renderDrop();
   } else glideDropTo(tab.left);
 }
+/* page cross-move on the same spring clock as the droplet settle:
+   outgoing/incoming travel together, no swap frame, no black flash */
+let viewP = modeIndex(state.mode);
+function renderViews(p) {
+  viewP = p;
+  const calc = $("#view-calc"), conv = $("#view-conv");
+  calc.style.visibility = p < .999 ? "visible" : "hidden";
+  conv.style.visibility = p > .001 ? "visible" : "hidden";
+  calc.style.pointerEvents = p === 0 ? "" : "none";
+  conv.style.pointerEvents = p === 1 ? "" : "none";
+}
 function switchMode(mode, v0) {
-  const prev = state.mode;
   state.mode = mode; save();
   modeBtns.forEach((b) => {
     const on = b.dataset.mode === mode;
     b.classList.toggle("on", on);
     b.setAttribute("aria-selected", on);
   });
-  const rtl = document.documentElement.dir === "rtl" ? -1 : 1;
-  document.documentElement.style.setProperty("--viewDir",
-    Math.sign(modeIndex(mode) - modeIndex(prev)) * rtl || 1);
   $("#view-calc").classList.toggle("active", mode === "calc");
   $("#view-conv").classList.toggle("active", mode === "conv");
+  const views = $("#views");
+  views.style.setProperty("--sign",
+    document.documentElement.dir === "rtl" ? -1 : 1);
+  renderViews(modeIndex(mode) === 1 ? Math.max(viewP, .001) : Math.min(viewP, .999));
+  springWAAPI("view", [views], { prop: "--vp", from: viewP, to: modeIndex(mode),
+    response: .46, onDone: () => renderViews(modeIndex(mode)) });
+  viewP = modeIndex(mode);
   const g = measurePill();
   glideDropTo(g.tabs[modeIndex(mode)].left, v0);
 }
@@ -376,13 +519,13 @@ pill.addEventListener("pointermove", (e) => {
   if (!d.moved && Math.abs(e.clientX - d.startX) <= 5) return;
   if (!d.moved) d.moved = true;
   e.preventDefault();
-  dropAnim = null;
+  dropGliding = false;
   const lo = Math.min(pillGeom.tabs[0].left, pillGeom.tabs[1].left);
   const hi = Math.max(pillGeom.tabs[0].left, pillGeom.tabs[1].left);
   const nx = clamp(e.clientX - pillGeom.left + d.grabOffset, lo, hi);
   const now = performance.now();
   if (now > d.lastT) {
-    const inst = ((nx - dropX) / Math.max(1, now - d.lastT)) * 16.7;
+    const inst = ((nx - dropX) / Math.max(1, now - d.lastT)) * 1000;
     dropVel = dropVel * .45 + inst * .55;
   }
   d.lastX = e.clientX; d.lastT = now;
@@ -399,7 +542,7 @@ function endPillGesture(e, cancelled) {
   suppressModeClickUntil = Date.now() + 450;
   if (cancelled) { placeDrop(true); return; }
   const idx = nearestModeIdx(e.clientX);
-  const v0 = d.moved && performance.now() - d.lastT < 90 ? dropVel / 16.7 : undefined;
+  const v0 = d.moved && performance.now() - d.lastT < 90 ? dropVel : undefined;
   switchMode(modeBtns[idx].dataset.mode, v0); /* page switches on release */
 }
 pill.addEventListener("pointerup", (e) => endPillGesture(e, false));
@@ -514,22 +657,51 @@ function buildKeypad() {
     b.type = "button";
     b.className = "sciKey" + (k.cls && k.cls() ? " " + k.cls() : "");
     b.dataset.sci = k.id;
+    b.style.setProperty("--i", SCI_KEYS.indexOf(k));
     b.textContent = k.label();
     sci.appendChild(b);
   }
   $("#sciWrap").classList.toggle("open", !!state.sciOpen);
+  sciP = state.sciOpen ? 1 : 0;
+  requestAnimationFrame(() => renderSci(sciP));
 }
 
 /* display rendering: raw expr -> pretty glyphs, grouping, cursor.
    Each rendered char carries its raw position for tap-to-place. */
+let exprScrollRaf = 0;
+function smoothScrollExpr(scroller, target) {
+  cancelAnimationFrame(exprScrollRaf);
+  let last = performance.now();
+  const step = (now) => {
+    const dt = Math.min(50, now - last) / 1000; last = now;
+    const cur = scroller.scrollLeft;
+    const next = cur + (target - cur) * (1 - Math.exp(-dt / .07));
+    scroller.scrollLeft = Math.abs(target - next) < .6 ? target : next;
+    if (scroller.scrollLeft !== target)
+      exprScrollRaf = requestAnimationFrame(step);
+  };
+  exprScrollRaf = requestAnimationFrame(step);
+}
+function setPreview(text, cls) {
+  const pv = $("#preview");
+  const was = pv.textContent;
+  if (was === text && pv.className === cls) return;
+  pv.textContent = text; pv.className = cls;
+  if (!REDUCED && (!was || !text || cls === "err")) {
+    pv.animate(
+      [{ opacity: 0, transform: "translateY(7px)" },
+       { opacity: 1, transform: "translateY(0)" }],
+      { duration: 240, easing: "cubic-bezier(.22,1,.36,1)" });
+  }
+}
 function renderExpr() {
   const el = $("#expr");
+  const oldFont = parseFloat(getComputedStyle(el).fontSize) || 52;
   if (!expr) {
     el.className = "empty";
     el.innerHTML = '0<span class="cursor"></span>';
     persistCalc();
-    $("#preview").textContent = "";
-    $("#preview").className = "";
+    setPreview("", "");
     return;
   }
   el.className = "";
@@ -586,12 +758,22 @@ function renderExpr() {
   persistCalc();
   const len = expr.length;
   el.style.fontSize = len <= 11 ? "" : len <= 16 ? "42px" : len <= 24 ? "34px" : "27px";
+  const newFont = parseFloat(getComputedStyle(el).fontSize) || 52;
+  if (!REDUCED && Math.abs(newFont - oldFont) > 1) {
+    /* FLIP the size change: glyphs shrink/grow continuously */
+    el.animate(
+      [{ transform: `scale(${(oldFont / newFont).toFixed(3)})` },
+       { transform: "scale(1)" }],
+      { duration: 300, easing: "cubic-bezier(.22,1,.36,1)" });
+  }
   const scroller = $("#exprScroll");
   requestAnimationFrame(() => {
     const cur = el.querySelector(".cursor");
     if (cur) {
-      const target = cur.offsetLeft - scroller.clientWidth + 60;
-      scroller.scrollLeft = clamp(target, 0, scroller.scrollWidth);
+      const target = clamp(cur.offsetLeft - scroller.clientWidth + 60,
+        0, scroller.scrollWidth);
+      if (Math.abs(target - scroller.scrollLeft) > 2)
+        smoothScrollExpr(scroller, target);
     }
   });
   updatePreview();
@@ -601,15 +783,12 @@ function errText(code) {
     overflow: t("errOverflow"), syntax: t("errSyntax") }[code] || t("errSyntax");
 }
 function updatePreview() {
-  const pv = $("#preview");
-  if (justEvaluated || !expr) { pv.textContent = ""; pv.className = ""; return; }
+  if (justEvaluated || !expr) { setPreview("", ""); return; }
   const r = Core.preview(expr, calcOpts());
-  if (!r) { pv.textContent = ""; pv.className = ""; return; }
-  if (r.error) { pv.textContent = errText(r.error); pv.className = "err"; return; }
-  /* hide preview when it just repeats a lone number */
-  if (/^-?[0-9.]+$/.test(expr)) { pv.textContent = ""; pv.className = ""; return; }
-  pv.textContent = "= " + Core.formatNumber(r.value, fmtOpts());
-  pv.className = "";
+  if (!r) { setPreview("", ""); return; }
+  if (r.error) { setPreview(errText(r.error), "err"); return; }
+  if (/^-?[0-9.]+$/.test(expr)) { setPreview("", ""); return; }
+  setPreview("= " + Core.formatNumber(r.value, fmtOpts()), "");
 }
 
 function insertText(text) {
@@ -675,6 +854,24 @@ function wrapOperand(prefix, suffix) {
   justEvaluated = false;
 }
 
+let sciP = 0;
+function renderSci(p) {
+  sciP = p;
+  const wrap = $("#sciWrap"), panel = $("#sciPanel");
+  wrap.style.setProperty("--sciH", (panel.offsetHeight || 168) + "px");
+  wrap.style.setProperty("--xp", p);
+  wrap.classList.toggle("done", p >= .999);
+  wrap.style.visibility = p <= .001 ? "hidden" : "visible";
+}
+function setSci(open) {
+  const wrap = $("#sciWrap"), panel = $("#sciPanel");
+  wrap.style.setProperty("--sciH", (panel.offsetHeight || 168) + "px");
+  wrap.style.visibility = "visible";
+  wrap.classList.remove("done");
+  springWAAPI("sci", [wrap], { prop: "--xp", from: sciP, to: open ? 1 : 0,
+    response: .44, onDone: () => renderSci(open ? 1 : 0) });
+  sciP = open ? 1 : 0;
+}
 function pressKey(id) {
   feedback();
   if (/^[0-9]$/.test(id)) {
@@ -720,6 +917,7 @@ function pressKey(id) {
   } else if (id === "sci") {
     state.sciOpen = !state.sciOpen; save();
     $("#sciWrap").classList.toggle("open", state.sciOpen);
+    setSci(state.sciOpen);
     return;
   } else if (id === "eq") {
     pressEquals();
@@ -739,7 +937,7 @@ function pressEquals() {
       ansStr = Core.exprNumber(v);
       expr = Core.displayPlain(v, S().precision);
       cursor = expr.length;
-      renderExpr();
+      renderExpr(); animateResult();
     } catch (e) { showError(e); }
     return;
   }
@@ -755,14 +953,25 @@ function pressEquals() {
     expr = Core.displayPlain(v, S().precision);
     cursor = expr.length;
     justEvaluated = true;
-    renderExpr();
-    $("#preview").textContent = "";
+    renderExpr(); animateResult();
+    setPreview("", "");
   } catch (e) { showError(e); }
 }
+function animateResult() {
+  if (REDUCED) return;
+  const el = $("#expr");
+  el.animate(
+    [{ opacity: .35, transform: "translateY(12px) scale(.965)" },
+     { opacity: 1, transform: "translateY(0) scale(1)" }],
+    { duration: 380, easing: "cubic-bezier(.22,1,.36,1)" });
+}
 function showError(e) {
-  const pv = $("#preview");
-  pv.textContent = errText(e.code || "syntax");
-  pv.className = "err";
+  setPreview(errText(e.code || "syntax"), "err");
+  if (!REDUCED) $("#display").animate(
+    [{ transform: "translateX(0)" }, { transform: "translateX(-7px)" },
+     { transform: "translateX(6px)" }, { transform: "translateX(-3px)" },
+     { transform: "translateX(0)" }],
+    { duration: 320, easing: "cubic-bezier(.22,1,.36,1)" });
   if (S().haptics && navigator.vibrate) {
     try { navigator.vibrate([14, 40, 14]); } catch (err) {}
   }
@@ -783,12 +992,27 @@ function prettyExpr(raw) {
     .replace(/atan/g, "tan⁻¹").replace(/sqrt/g, "√");
 }
 
+function updateSciLabels() {
+  document.querySelectorAll("#sciPanel .sciKey").forEach((b) => {
+    const k = SCI_KEYS.find((x) => x.id === b.dataset.sci);
+    if (!k) return;
+    const label = k.label();
+    b.classList.toggle("on", !!(k.cls && k.cls()));
+    if (b.textContent !== label) {
+      b.textContent = label;
+      if (!REDUCED) b.animate(
+        [{ opacity: .2, transform: "translateY(6px) scale(.92)" },
+         { opacity: 1, transform: "translateY(0) scale(1)" }],
+        { duration: 260, easing: "cubic-bezier(.22,1,.36,1)" });
+    }
+  });
+}
 function pressSci(id) {
   feedback();
-  if (id === "second") { second = !second; buildKeypad(); return; }
+  if (id === "second") { second = !second; updateSciLabels(); return; }
   if (id === "angle") {
     state.angle = state.angle === "deg" ? "rad" : "deg"; save();
-    buildKeypad(); renderExpr(); return;
+    updateSciLabels(); renderExpr(); return;
   }
   if (["sin", "cos", "tan"].includes(id)) {
     freshIfEvaluated();
@@ -830,7 +1054,7 @@ function pressSci(id) {
     if (open > 0 && !"+-*/^(".includes(prevChar())) insertText(")");
   } else if (id === "pi") { freshIfEvaluated(); insertText("π"); }
   else if (id === "euler") { freshIfEvaluated(); insertText("e"); }
-  if (second && id !== "second") { second = false; buildKeypad(); }
+  if (second && id !== "second") { second = false; updateSciLabels(); }
   renderExpr();
 }
 
@@ -963,25 +1187,63 @@ function buildConvGrid() {
     const b = document.createElement("button");
     b.type = "button"; b.className = "convCard"; b.dataset.cat = cat;
     b.innerHTML = iconSvg(cat) + `<span>${t(cat)}</span>`;
-    b.addEventListener("click", () => { feedback(); openConverter(cat); });
+    b.addEventListener("click", () => { feedback(); openConverter(cat, b); });
     grid.appendChild(b);
   }
 }
-function openConverter(cat) {
+/* converter detail grows out of the tapped card (clip-path container
+   transform: content undistorted, revealed by the growth) and
+   shrinks back into it; grid travels chained underneath */
+let convP = 0, convFromRect = null, convDetailRect = null;
+function convGeomVars() {
+  const detail = $("#convDetail");
+  if (!convFromRect || !convDetailRect) return;
+  const d = convDetailRect, f = convFromRect;
+  detail.style.setProperty("--ct", Math.max(0, f.top - d.top) + "px");
+  detail.style.setProperty("--cl", Math.max(0, f.left - d.left) + "px");
+  detail.style.setProperty("--cr", Math.max(0, d.right - f.right) + "px");
+  detail.style.setProperty("--cb", Math.max(0, d.bottom - f.bottom) + "px");
+}
+function renderConv(p) {
+  convP = p;
+  const view = $("#view-conv");
+  view.style.setProperty("--kp", p);
+  $("#convDetail").classList.toggle("done", p >= .999);
+  $("#convGrid").classList.toggle("done", p <= .001);
+}
+function openConverter(cat, cardEl) {
   if (state.conv.cat) state.conv.inputs[state.conv.cat] = state.conv.input;
   state.conv.cat = cat;
   state.conv.input = state.conv.inputs[cat] ??
     (cat === "currency" ? "100" : "1");
   save();
-  $("#convGrid").hidden = true;
-  $("#convDetail").hidden = false;
+  const detail = $("#convDetail"), grid = $("#convGrid");
+  grid.hidden = false;
+  detail.hidden = false;
   $("#convTitle").textContent = t(cat);
   renderConverter();
+  convFromRect = cardEl ? cardEl.getBoundingClientRect() : null;
+  convDetailRect = detail.getBoundingClientRect();
+  convGeomVars();
+  detail.classList.remove("done"); grid.classList.remove("done");
+  if (!convFromRect) { renderConv(1); grid.hidden = true; return; }
+  springWAAPI("conv", [$("#view-conv")], { prop: "--kp", from: convP, to: 1, response: .5,
+    onDone: () => { renderConv(1); grid.hidden = true; } });
+  convP = 1;
 }
 function closeConverter() {
+  const detail = $("#convDetail"), grid = $("#convGrid");
+  if (!state.conv.cat) return;
+  const card = grid.querySelector(`[data-cat="${state.conv.cat}"]`);
   state.conv.cat = null; save();
-  $("#convDetail").hidden = true;
-  $("#convGrid").hidden = false;
+  grid.hidden = false;
+  if (card) convFromRect = card.getBoundingClientRect();
+  convDetailRect = detail.getBoundingClientRect();
+  convGeomVars();
+  detail.classList.remove("done"); grid.classList.remove("done");
+  springWAAPI("conv", [$("#view-conv")], { prop: "--kp", from: convP, to: 0, response: .44,
+    onDone: () => { renderConv(0); detail.hidden = true; } });
+  convP = 0;
 }
 $("#convBack").addEventListener("click", () => { feedback(); closeConverter(); });
 
@@ -1018,15 +1280,39 @@ function renderConverter() {
         const units = convUnits(cat);
         units[sel.dataset.unit === "from" ? 0 : 1] = sel.value;
         save(); updateConvValues();
+        if (!REDUCED) body.querySelectorAll(".convField .val").forEach((v) =>
+          v.animate([{ opacity: .25, transform: "translateY(5px)" },
+                     { opacity: 1, transform: "translateY(0)" }],
+            { duration: 280, easing: "cubic-bezier(.22,1,.36,1)" }));
       });
       sel.addEventListener("pointerdown", (e) => e.stopPropagation());
     });
     $("#btnSwap").addEventListener("click", (e) => {
       feedback();
-      e.currentTarget.classList.toggle("spin");
-      const units = convUnits(cat);
-      [units[0], units[1]] = [units[1], units[0]];
-      save(); renderConverter();
+      const btn = e.currentTarget;
+      const fields = [...body.querySelectorAll(".convField")];
+      const dy = fields.length === 2
+        ? (fields[1].getBoundingClientRect().top -
+           fields[0].getBoundingClientRect().top) / 2 : 40;
+      if (!REDUCED) {
+        btn.querySelector("svg").animate(
+          [{ transform: "rotate(0deg)" }, { transform: "rotate(180deg)" }],
+          { duration: 420, easing: "cubic-bezier(.22,1,.36,1)" });
+        fields.forEach((f, i) => f.animate(
+          [{ transform: "translateY(0)", opacity: 1 },
+           { transform: `translateY(${i === 0 ? dy : -dy}px) scale(.985)`, opacity: .3 },
+           { transform: "translateY(0)", opacity: 1 }],
+          { duration: 460, easing: "cubic-bezier(.22,1,.36,1)" }));
+      }
+      setTimeout(() => {
+        const units = convUnits(cat);
+        [units[0], units[1]] = [units[1], units[0]];
+        save();
+        body.querySelectorAll(".unitSel").forEach((sel) => {
+          sel.value = units[sel.dataset.unit === "from" ? 0 : 1];
+        });
+        updateConvValues();
+      }, REDUCED ? 0 : 215);
     });
     if (cat === "currency") {
       const input = body.querySelector("[data-rate]");
@@ -1049,7 +1335,15 @@ function renderConverter() {
     body.querySelectorAll(".convField").forEach((f) => {
       f.addEventListener("click", (e) => {
         if (e.target.closest("select")) return;
-        state.conv.focus = f.dataset.field; save(); renderConverter();
+        if (state.conv.focus === f.dataset.field) return;
+        feedback();
+        state.conv.focus = f.dataset.field; save();
+        body.querySelectorAll(".convField").forEach((x) =>
+          x.classList.toggle("focus", x.dataset.field === state.conv.focus));
+        updateConvValues();
+        if (!REDUCED) body.querySelectorAll(".convField .val").forEach((v) =>
+          v.animate([{ opacity: .35 }, { opacity: 1 }],
+            { duration: 260, easing: "cubic-bezier(.22,1,.36,1)" }));
       });
     });
     updateConvValues();
@@ -1072,7 +1366,8 @@ function renderConverter() {
         if (!b) return;
         feedback();
         state.conv.numeral[row.dataset.base] = parseInt(b.dataset.baseval, 10);
-        save(); renderConverter();
+        save();
+        fadeThrough($("#convBody"), () => renderConverter());
       });
     });
     updateConvValues();
@@ -1098,7 +1393,8 @@ function renderConverter() {
     body.querySelector("[data-datemode]").addEventListener("click", (e) => {
       const b = e.target.closest("[data-dm]");
       if (!b) return;
-      feedback(); d.mode = b.dataset.dm; save(); renderConverter();
+      feedback(); d.mode = b.dataset.dm; save();
+      fadeThrough($("#convBody"), () => renderConverter());
     });
     body.querySelectorAll("[data-date]").forEach((inp) => {
       inp.addEventListener("change", () => {
@@ -1120,7 +1416,10 @@ function renderConverter() {
        <div class="bmiBar"><div class="bmiDot" data-val="bmiDot"></div></div>`;
     body.querySelectorAll("[data-bmi]").forEach((f) => {
       f.addEventListener("click", () => {
-        b.focus = f.dataset.bmi; save(); renderConverter();
+        if (b.focus === f.dataset.bmi) return;
+        feedback(); b.focus = f.dataset.bmi; save();
+        body.querySelectorAll("[data-bmi]").forEach((x) =>
+          x.classList.toggle("focus", x.dataset.bmi === b.focus));
       });
     });
     updateConvValues();
@@ -1194,7 +1493,17 @@ function updateConvValues() {
       set("bmiResult", Core.formatNumber(r.value, { precision: 4, decimal: S().decimal }));
       set("bmiCat", t(r.category));
       const dot = body.querySelector('[data-val="bmiDot"]');
-      if (dot) dot.style.left = clamp(((r.value - 14) / 26) * 100, 2, 98) + "%";
+      if (dot) {
+        const bar = dot.parentElement;
+        const x = clamp(((r.value - 14) / 26), .02, .98) * bar.clientWidth;
+        const prevX = parseFloat(dot.dataset.x || x);
+        dot.dataset.x = x;
+        dot.style.transform = `translate(${x.toFixed(1)}px,-50%) translateX(-50%)`;
+        if (!REDUCED && Math.abs(prevX - x) > 1) dot.animate(
+          [{ transform: `translate(${prevX.toFixed(1)}px,-50%) translateX(-50%)` },
+           { transform: `translate(${x.toFixed(1)}px,-50%) translateX(-50%)` }],
+          { duration: 460, easing: "cubic-bezier(.22,1,.36,1)" });
+      }
     } catch (e) { set("bmiResult", "—"); set("bmiCat", ""); }
   }
 }
@@ -1221,6 +1530,9 @@ function buildConvKeypad() {
     var disabled = () => false;
   }
   pad.style.display = "";
+  const sig = cat + ":" + keys.join(",");
+  const sigChanged = pad.dataset.sig !== sig;
+  pad.dataset.sig = sig;
   for (const k of keys) {
     const b = document.createElement("button");
     b.type = "button";
@@ -1235,6 +1547,7 @@ function buildConvKeypad() {
     else b.textContent = k;
     pad.appendChild(b);
   }
+  if (sigChanged && convP > .5) staggerIn(pad.children, { y: 12, step: 14, dur: 360 });
 }
 function editNumeric(current, key, allowDot = true) {
   if (key === "ac") return "";
@@ -1281,16 +1594,26 @@ function pressConvKey(key) {
 }
 
 /* ---------------- sheets: history & settings ---------------- */
-let sheetKind = null;
+let sheetKind = null, sheetOpen = false;
 function openSheet(kind) {
-  sheetKind = kind;
+  sheetKind = kind; sheetOpen = true;
   $("#sheetTitle").textContent = t(kind);
   $("#sheetWrap").hidden = false;
   if (kind === "history") renderHistory();
   else renderSettings();
+  $("#sheetBody").scrollTop = 0;
+  springWAAPI("sheet", [$("#sheetWrap")], { prop: "--sp", from: 0, to: 1, response: .5 });
+  staggerIn([...$("#sheetBody").children].slice(0, 10),
+    { y: 16, step: 34, base: 70, dur: 440 });
 }
-function closeSheet() { $("#sheetWrap").hidden = true; sheetKind = null; }
-$("#sheetClose").addEventListener("click", closeSheet);
+function closeSheet() {
+  if (!sheetOpen && $("#sheetWrap").hidden) return;
+  sheetOpen = false;
+  springWAAPI("sheet", [$("#sheetWrap")], { prop: "--sp", to: 0, response: .42,
+    onDone: () => { if (!sheetOpen) { $("#sheetWrap").hidden = true;
+      sheetKind = null; } } });
+}
+$("#sheetClose").addEventListener("click", () => { feedback(); closeSheet(); });
 $("#sheetBack").addEventListener("click", closeSheet);
 
 function dayLabel(ts) {
@@ -1335,7 +1658,7 @@ function renderHistory() {
       expr = h.expr; cursor = expr.length; justEvaluated = false;
       lastOp = null; ansStr = null;
       if (state.mode !== "calc") switchMode("calc");
-      closeSheet(); renderExpr();
+      closeSheet(); renderExpr(); animateResult();
     });
   });
   body.querySelectorAll("[data-hist-copy]").forEach((b) =>
@@ -1343,26 +1666,67 @@ function renderHistory() {
       copyText(state.history[parseInt(b.dataset.histCopy, 10)].result)));
   body.querySelectorAll("[data-hist-del]").forEach((b) =>
     b.addEventListener("click", () => {
-      state.history.splice(parseInt(b.dataset.histDel, 10), 1);
-      save(); renderHistory();
+      feedback();
+      const idx = parseInt(b.dataset.histDel, 10);
+      const item = b.closest(".histItem");
+      const scroll = body.scrollTop;
+      const finish = () => { state.history.splice(idx, 1); save();
+        renderHistory(); body.scrollTop = scroll; };
+      if (REDUCED || !item) { finish(); return; }
+      item.classList.add("collapsing");
+      const h = item.offsetHeight;
+      item.animate(
+        [{ height: h + "px", opacity: 1, transform: "translateX(0)",
+           marginBottom: "8px", paddingTop: "13px", paddingBottom: "13px" },
+         { height: "0px", opacity: 0, transform: "translateX(-26px)",
+           marginBottom: "0px", paddingTop: "0px", paddingBottom: "0px" }],
+        { duration: 340, easing: "cubic-bezier(.22,1,.36,1)", fill: "both" })
+        .finished.then(finish).catch(finish);
     }));
   const clearBtn = body.querySelector("[data-hist-clear]");
   if (clearBtn) clearBtn.addEventListener("click", () =>
     confirmDialog(t("clearConfirm"), () => {
-      state.history = []; save(); renderHistory();
-    }));
+      const items = [...body.querySelectorAll(".histItem,.histGroup,.clearRow")];
+      const finish = () => { state.history = []; save(); renderHistory();
+        staggerIn(body.children, { y: 12, dur: 380 }); };
+      if (REDUCED || !items.length) { finish(); return; }
+      items.forEach((el, i) => el.animate(
+        [{ opacity: 1, transform: "translateY(0)" },
+         { opacity: 0, transform: "translateY(14px) scale(.97)" }],
+        { duration: 300, delay: i * 26, easing: "cubic-bezier(.3,0,.8,.15)",
+          fill: "both" }));
+      setTimeout(finish, 300 + items.length * 26);
+    }, clearBtn));
 }
-let confirmCb = null;
-function confirmDialog(text, cb) {
+let confirmCb = null, confirmOpen = false;
+function confirmDialog(text, cb, triggerEl) {
   $("#confirmText").textContent = text;
   $("#confirmNo").textContent = t("cancel");
   $("#confirmYes").textContent = t("clear");
-  $("#confirmWrap").hidden = false;
-  confirmCb = cb;
+  const wrap = $("#confirmWrap"), box = $("#confirmBox");
+  wrap.hidden = false;
+  box.style.setProperty("--cdx", "0px");
+  box.style.setProperty("--cdy", "26px");
+  if (triggerEl) {
+    const tr = triggerEl.getBoundingClientRect();
+    const br = box.getBoundingClientRect();
+    box.style.setProperty("--cdx",
+      ((tr.left + tr.width / 2) - (br.left + br.width / 2)) + "px");
+    box.style.setProperty("--cdy",
+      ((tr.top + tr.height / 2) - (br.top + br.height / 2)) + "px");
+  }
+  confirmCb = cb; confirmOpen = true;
+  springWAAPI("confirm", [wrap], { prop: "--cp", from: 0, to: 1, response: .44 });
 }
-$("#confirmNo").addEventListener("click", () => { $("#confirmWrap").hidden = true; });
+function closeConfirm() {
+  if (!confirmOpen && $("#confirmWrap").hidden) return;
+  confirmOpen = false;
+  springWAAPI("confirm", [$("#confirmWrap")], { prop: "--cp", to: 0, response: .38,
+    onDone: () => { if (!confirmOpen) $("#confirmWrap").hidden = true; } });
+}
+$("#confirmNo").addEventListener("click", () => { feedback(); closeConfirm(); });
 $("#confirmYes").addEventListener("click", () => {
-  $("#confirmWrap").hidden = true;
+  feedback(); closeConfirm();
   if (confirmCb) confirmCb();
 });
 
@@ -1397,7 +1761,7 @@ function renderSettings() {
     </div>
     <div class="aboutBox">
       <img src="icons/icon-192.png" alt="">
-      <div><b>NG7 CALCULATOR</b> · v2</div>
+      <div><b>NG7 CALCULATOR</b> · v3</div>
       <div>${t("about").replace("\n", "<br>")}</div>
       <div style="margin-top:8px">${t("limits")}</div>
     </div>`;
@@ -1408,11 +1772,22 @@ function renderSettings() {
       const key = seg.dataset.setting;
       let v = b.dataset.value;
       if (key === "precision") v = parseInt(v, 10);
+      if (String(S()[key]) === String(v)) return;
       S()[key] = v; save(); feedback();
-      if (key === "lang") applyLanguage();
-      if (key === "stars") applyStars();
-      renderSettings(); buildKeypad(); renderExpr();
-      if (state.conv.cat) renderConverter();
+      seg.querySelectorAll("[data-value]").forEach((x) =>
+        x.classList.toggle("on", x.dataset.value === String(v)));
+      if (key === "lang") applyLanguageAnimated();
+      else if (key === "stars") applyStars();
+      else if (key === "decimal") {
+        const dot = document.querySelector('[data-key="dot"]');
+        if (dot) { dot.textContent = v;
+          if (!REDUCED) dot.animate(
+            [{ opacity: .2, transform: "scale(.8)" },
+             { opacity: 1, transform: "scale(1)" }],
+            { duration: 280, easing: "cubic-bezier(.22,1,.36,1)" }); }
+        renderExpr();
+        if (state.conv.cat) updateConvValues();
+      } else if (key === "precision" || key === "percent") renderExpr();
     });
   });
   body.querySelectorAll("[data-switch]").forEach((sw) => {
@@ -1426,83 +1801,65 @@ function renderSettings() {
   });
 }
 
-/* ---------------- ⋮ menu: container-transform morph ----------------
-   The button itself grows into the menu panel and shrinks back into
-   the button (iOS/HyperOS morph language) — never fades in from
-   hiding. One WAAPI animation, interruptible: rapid taps reverse it
-   from its current state. Items reveal staggered as the panel grows. */
+/* ---------------- ⋮ menu: true container transform ----------------
+   ONE surface: the panel is clipped to the exact button circle and
+   the clip grows to the full panel on a critically-damped spring.
+   Items are revealed BY the growth (never scaled — glyphs cannot
+   distort, never faded in from nowhere); the ⋮ glyph lives inside
+   the surface and dissolves as it grows; the button crossfades into
+   the identical circle so nothing peeks behind. Interruptible:
+   retargeting keeps position + velocity. Close shrinks back into
+   the exact button; choosing an item chains the sheet open while
+   the menu is still shrinking — one timeline, no gap frame. */
 const menuPop = $("#menuPop"), btnMenu = $("#btnMenu");
-let menuAnim = null, menuOpen = false, menuClosing = false;
-function menuMorph(open) {
-  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+let menuOpen = false, menuChainTimer = 0;
+menuPop.querySelectorAll("button").forEach((b, i) =>
+  b.style.setProperty("--i", i));
+function measureMenu() {
+  const pr = menuPop.getBoundingClientRect();
+  const br = btnMenu.getBoundingClientRect();
+  menuPop.style.setProperty("--mt", Math.max(0, br.top - pr.top) + "px");
+  menuPop.style.setProperty("--ml", Math.max(0, br.left - pr.left) + "px");
+  menuPop.style.setProperty("--mr", Math.max(0, pr.right - br.right) + "px");
+  menuPop.style.setProperty("--mb", Math.max(0, pr.bottom - br.bottom) + "px");
+}
+function menuMorph(open, onChain) {
+  menuOpen = open;
+  btnMenu.setAttribute("aria-expanded", String(open));
+  clearTimeout(menuChainTimer);
   if (open) {
     menuPop.hidden = false;
-    menuPop.classList.remove("closing");
-    /* measure final box, then start from the button's box */
-    menuPop.style.transform = "none";
-    const pr = menuPop.getBoundingClientRect();
-    const br = btnMenu.getBoundingClientRect();
-    const dx = (br.left + br.width / 2) - (pr.left + pr.width / 2);
-    const dy = (br.top + br.height / 2) - (pr.top + pr.height / 2);
-    const sx = br.width / pr.width, sy = br.height / pr.height;
-    menuPop.style.transformOrigin = "50% 50%";
-    if (menuAnim) menuAnim.cancel();
-    menuAnim = menuPop.animate(
-      reduced
-        ? [{ opacity: 0 }, { opacity: 1 }]
-        : [
-            { transform: `translate(${dx}px,${dy}px) scale(${sx},${sy})`,
-              borderRadius: "999px", opacity: .92 },
-            { transform: "translate(0,0) scale(1,1)",
-              borderRadius: "24px", opacity: 1 },
-          ],
-      { duration: reduced ? 120 : 340, easing: "cubic-bezier(.32,.72,.24,1)",
-        fill: "both" });
-    menuOpen = true; menuClosing = false;
-    btnMenu.setAttribute("aria-expanded", "true");
-    menuPop.classList.add("open");
-  } else {
-    if (!menuOpen && menuPop.hidden) return;
-    menuOpen = false; menuClosing = true;
-    btnMenu.setAttribute("aria-expanded", "false");
-    menuPop.classList.remove("open");
-    menuPop.classList.add("closing");
-    if (menuAnim && !reduced) {
-      menuAnim.playbackRate = -1.35; /* close a touch faster, same path */
-      menuAnim.play();
-    } else if (menuAnim) {
-      menuAnim.reverse();
-    }
-    const done = () => {
-      if (!menuOpen) { menuPop.hidden = true; menuPop.classList.remove("closing"); }
-      menuClosing = false;
-    };
-    if (menuAnim) menuAnim.finished.then(done).catch(done);
-    else done();
+    menuPop.classList.remove("done");
+    measureMenu();
   }
+  springWAAPI("menu", [menuPop, btnMenu], {
+    prop: "--mp", from: open ? 0 : 1, to: open ? 1 : 0,
+    response: open ? .46 : .4,
+    onDone: () => {
+      if (menuOpen) menuPop.classList.add("done");
+      else {
+        menuPop.hidden = true;
+        menuPop.classList.remove("done");
+        btnMenu.style.setProperty("--mp", 0);
+      }
+    } });
+  if (!open && onChain)
+    menuChainTimer = setTimeout(onChain, REDUCED ? 0 : 190);
 }
 function toggleMenu() {
   feedback();
-  if (menuOpen) menuMorph(false);
-  else if (menuClosing && menuAnim) { /* reverse mid-close, no jump */
-    menuOpen = true; menuClosing = false;
-    btnMenu.setAttribute("aria-expanded", "true");
-    menuPop.classList.add("open");
-    menuPop.classList.remove("closing");
-    menuAnim.playbackRate = 1;
-    menuAnim.play();
-  } else menuMorph(true);
+  menuMorph(!menuOpen);
 }
 btnMenu.addEventListener("click", (e) => { e.stopPropagation(); toggleMenu(); });
 document.addEventListener("pointerdown", (e) => {
   if (menuOpen && !e.target.closest("#menuPop,#btnMenu")) menuMorph(false);
 });
 function menuGo(kind) {
-  menuMorph(false);
-  setTimeout(() => openSheet(kind), 210); /* chained: shrink, then sheet */
+  feedback();
+  menuMorph(false, () => openSheet(kind));
 }
 menuPop.addEventListener("click", (e) => {
-  if (e.target === menuPop) menuMorph(false); /* tap where the button was */
+  if (e.target === menuPop || e.target.closest("#menuGlyph")) menuMorph(false);
 });
 $("#menuHistory").addEventListener("click", () => menuGo("history"));
 $("#menuSettings").addEventListener("click", () => menuGo("settings"));
@@ -1522,12 +1879,40 @@ function applyLanguage() {
   }
   requestAnimationFrame(() => { measurePill(); placeDrop(false); refreshLens(); });
 }
+/* language switch is sequential: fade/slide out, swap text+direction
+   while invisible (droplet force-placed in the new layout), fade in.
+   No frame ever shows two languages or a direction-flip jump. */
+let langSwitching = false;
+function applyLanguageAnimated() {
+  if (REDUCED || langSwitching) { applyLanguage();
+    if (sheetKind) renderSettings(); return; }
+  langSwitching = true;
+  const targets = [$("#app"), $("#sheetWrap")];
+  targets.forEach((el) => el.animate(
+    [{ opacity: 1, transform: "translateY(0)" },
+     { opacity: 0, transform: "translateY(10px)" }],
+    { duration: 170, easing: "cubic-bezier(.3,0,.8,.15)", fill: "both" }));
+  setTimeout(() => {
+    applyLanguage();
+    if (sheetKind) { $("#sheetTitle").textContent = t(sheetKind);
+      renderSettings(); }
+    measurePill(); placeDrop(false); refreshLens();
+    renderViews(viewP);
+    targets.forEach((el) => el.animate(
+      [{ opacity: 0, transform: "translateY(-10px)" },
+       { opacity: 1, transform: "translateY(0)" }],
+      { duration: 320, easing: "cubic-bezier(.05,.7,.1,1)", fill: "both" })
+      .finished.then(() => el.getAnimations().forEach((a) => a.cancel()))
+      .catch(() => {}));
+    langSwitching = false;
+  }, 175);
+}
 
 /* ---------------- physical keyboard ---------------- */
 document.addEventListener("keydown", (e) => {
   if (e.target.matches("input,select,textarea")) return;
   if (!$("#sheetWrap").hidden || !$("#confirmWrap").hidden) {
-    if (e.key === "Escape") { closeSheet(); $("#confirmWrap").hidden = true; }
+    if (e.key === "Escape") { closeSheet(); closeConfirm(); }
     return;
   }
   if (state.mode !== "calc") return;
@@ -1562,13 +1947,36 @@ function init() {
   });
   $("#view-calc").classList.toggle("active", state.mode === "calc");
   $("#view-conv").classList.toggle("active", state.mode === "conv");
+  viewP = modeIndex(state.mode);
+  $("#views").style.setProperty("--sign",
+    document.documentElement.dir === "rtl" ? -1 : 1);
+  $("#views").style.setProperty("--vp", viewP);
+  renderViews(viewP);
   if (state.conv.cat) {
     $("#convGrid").hidden = true;
     $("#convDetail").hidden = false;
     $("#convTitle").textContent = t(state.conv.cat);
     renderConverter();
+    convP = 1; renderConv(1);
   }
   requestAnimationFrame(() => { measurePill(); placeDrop(false); refreshLens(); });
+  /* entry: one chained timeline, tap works throughout, never replays
+     on resume (init runs once per load) */
+  document.body.classList.remove("entry");
+  if (!REDUCED) {
+    $("#topbar").animate(
+      [{ opacity: 0, transform: "translateY(-18px)" },
+       { opacity: 1, transform: "translateY(0)" }],
+      { duration: 560, easing: "cubic-bezier(.22,1,.36,1)", fill: "backwards" });
+    $("#display").animate(
+      [{ opacity: 0, transform: "translateY(16px)" },
+       { opacity: 1, transform: "translateY(0)" }],
+      { duration: 560, delay: 70, easing: "cubic-bezier(.22,1,.36,1)",
+        fill: "backwards" });
+    staggerIn($("#keypad").children, { y: 22, scale: .9, step: 20, base: 130, dur: 540 });
+    if (state.mode === "conv" && !state.conv.cat)
+      staggerIn($("#convGrid").children, { y: 20, step: 30, base: 130, dur: 520 });
+  }
   let resizeTimer = 0;
   window.addEventListener("resize", () => {
     clearTimeout(resizeTimer);
@@ -1579,13 +1987,22 @@ function init() {
   }
 }
 init();
-window.__NG7CALC__ = { version: "v2", getState: () => state,
+window.__NG7CALC__ = { version: "v3", getState: () => state,
   getExpr: () => expr, getCursor: () => cursor,
   getAns: () => ansStr, isMenuOpen: () => menuOpen,
   getDrop: () => ({ x: dropX, swell, mode: state.mode }),
+  getMotion: () => ({
+    menuP: springCurrent("menu", menuOpen ? 1 : 0),
+    viewP: springCurrent("view", viewP),
+    sciP: springCurrent("sci", sciP),
+    convP: springCurrent("conv", convP),
+    sheetP: springCurrent("sheet", sheetOpen ? 1 : 0),
+    confirmP: springCurrent("confirm", confirmOpen ? 1 : 0),
+    toastP: springCurrent("toast", $("#toast").hidden ? 0 : 1),
+    springs: [...springs.keys()] }),
   back: () => { /* Android back: close the topmost layer first */
-    if (!$("#confirmWrap").hidden) { $("#confirmWrap").hidden = true; return true; }
-    if (!$("#sheetWrap").hidden) { closeSheet(); return true; }
+    if (confirmOpen) { closeConfirm(); return true; }
+    if (sheetOpen) { closeSheet(); return true; }
     if (menuOpen) { menuMorph(false); return true; }
     if (state.conv.cat) { closeConverter(); return true; }
     return false;

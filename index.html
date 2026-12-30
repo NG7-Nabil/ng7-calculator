@@ -16,7 +16,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="stylesheet" href="styles.css">
 </head>
-<body>
+<body class="entry">
 <!-- NG7 glass lens filter: feDisplacementMap refraction for the mode
      droplet (Chromium renders url() in backdrop-filter; other engines
      keep the blur/tint glass tier). Map generated at runtime in app.js
@@ -56,6 +56,7 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5.2" r="1.9" fill="currentColor"/><circle cx="12" cy="12" r="1.9" fill="currentColor"/><circle cx="12" cy="18.8" r="1.9" fill="currentColor"/></svg>
     </button>
     <div id="menuPop" class="glassPanel" role="menu" hidden>
+      <span id="menuGlyph" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="5.2" r="1.9" fill="currentColor"/><circle cx="12" cy="12" r="1.9" fill="currentColor"/><circle cx="12" cy="18.8" r="1.9" fill="currentColor"/></svg></span>
       <button id="menuHistory" type="button" role="menuitem">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 12a7.5 7.5 0 1 1 2.2 5.3M4.5 12V6.8M4.5 12H9" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 8.5V12l2.6 1.6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
         <span data-i18n="history">السجل</span>
@@ -111,6 +112,7 @@
 </div>
 
 <div id="confirmWrap" hidden>
+  <div id="confirmBack"></div>
   <div id="confirmBox" class="glassPanel">
     <div id="confirmText"></div>
     <div id="confirmBtns">

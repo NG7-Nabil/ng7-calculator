@@ -1,7 +1,7 @@
-/* NG7 CALCULATOR service worker v2.
+/* NG7 CALCULATOR service worker v3.
    Shell = network-first so a published update reaches installed copies
    on the next online open; cache is the offline fallback. */
-const CACHE = "ng7-calculator-v2";
+const CACHE = "ng7-calculator-v3";
 const SHELL = [
   "./", "./index.html", "./styles.css", "./core.js", "./app.js",
   "./manifest.webmanifest", "./icon.svg", "./favicon.png",
